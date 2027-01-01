@@ -320,12 +320,14 @@ source repository/SHA, original run/attempt, product version, exact asset hashes
 and both passed database smokes. Raw runtime logs and deployment configuration
 are excluded from these receipts.
 
-For the v0.8.1 preview and tag builds, final acceptance also requires
-`personal_upgrades` with four [Personal Edition upgrade checks](../../deploy/all-in-one/README.md#reproduce-the-upgrade-check).
-Each native Linux architecture must qualify both v0.7.1 and v0.8.0, including
-failure recovery and authenticated Trace writes after recreation. Publication
-and recovery verify the original candidate's installer, image and manifest
-identities against those receipts.
+Personal Edition builds based on 0.8.1 or 0.8.2 require a
+[logical migration from v0.8.1](../../deploy/all-in-one/README.md#reproduce-the-upgrade-check)
+on each native Linux architecture. Publication and recovery verify both
+`personal_upgrades` receipts against the pinned source and candidate files.
+Only Daily metadata recovery accepts older attempts whose frozen
+`release-plan.json` lacks the `personal_upgrade` flag.
+The separate `personal-migration-<attempt>-<architecture>` artifacts retain
+the redacted host evidence.
 
 [Promote qualified Daily or Dev](../../.github/workflows/promote-release.yml)
 accepts `candidate_run_id` and `candidate_run_attempt`. It reuses those exact

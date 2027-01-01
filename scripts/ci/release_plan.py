@@ -99,7 +99,7 @@ def make_plan(
         tier = "daily"
     if personal_edition and channel == "dev":
         raise ValueError("Personal Edition requires a Daily, Stable or RC candidate")
-    return {
+    plan = {
         **({"personal_edition": True} if personal_edition else {}),
         **({"release_preview": True} if release_preview else {}),
         "source_sha": source_sha,
@@ -114,6 +114,13 @@ def make_plan(
         "tier": tier,
         "release_tag": f"v{product_version}",
     }
+    if requires_personal_upgrade(plan):
+        plan["personal_upgrade"] = True
+    return plan
+
+
+def requires_personal_upgrade(plan):
+    return plan.get("personal_edition", False) and plan["product_version"].partition("-")[0] in ("0.8.1", "0.8.2")
 
 
 def workflow_date(created_at):

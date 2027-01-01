@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+from runpy import run_path
 import shutil
 import signal
 import stat
@@ -13,11 +14,13 @@ import time
 from smoke import OWNER, docker, inspect, require
 
 
+INSTALLER = Path(__file__).resolve().with_name("install-all-in-one.py")
+AIO = run_path(str(INSTALLER))
+
 # Only the failing installer subprocess sees this Docker wrapper. Exercise the
 # real capacity check against a small tmpfs instead of filling the runner disk.
-# For migration, modify only the unpublished container's writable layer, after
-# creation and before start. Its image and the source data remain untouched.
-DOCKER = """#!/bin/sh
+# Inject failures only into the unpublished stage, dump or target volume.
+DOCKER = r"""#!/bin/sh
 set -eu
 if [ "$#" -eq 3 ] && [ "$1" = rename ] && [ "$2" = "$ORIGINAL" ] && [ "$3" = "$BACKUP" ]; then
     case "$FAULT" in
@@ -34,6 +37,37 @@ if [ "$FAULT" = low_disk ] && [ "$1" = exec ] && [ "$2" = "$ORIGINAL" ] && [ "$3
     exec "$ENGINE" run --rm --pull never --network none --entrypoint sh --shm-size 1m \
         --mount "type=volume,source=$SOURCE_VOLUME,target=/data,readonly,volume-nocopy" \
         "$image" -ec 'df() { command df -B1 --output=avail /dev/shm; }; '"$5"
+fi
+if [ "$1" = run ]; then
+    case " $* " in
+    *" --name $IMPORT "*)
+        image=$("$ENGINE" inspect --format '{{.Image}}' "$ORIGINAL")
+        if [ "$FAULT" = nonempty_target ]; then
+            "$ENGINE" run --rm --pull never --network none --entrypoint touch \
+                --mount "type=volume,source=$TARGET_VOLUME,target=/data,volume-nocopy" \
+                "$image" /data/seekdb/.unexpected
+        elif [ "$FAULT" = import_failure ]; then
+            "$ENGINE" run --rm -i --pull never --network none --entrypoint python3 \
+                --mount "type=volume,source=$DUMP_VOLUME,target=/dump,volume-nocopy" \
+                "$image" - > "$HOME/import-index" <<'PY'
+import hashlib
+import json
+from pathlib import Path
+
+dump, manifest = Path("/dump/migration.sql"), Path("/dump/export-manifest.json")
+before, marker, after = dump.read_bytes().partition(b"-- table-complete\n")
+if not marker:
+    raise SystemExit(1)
+sql = before + marker + b"INVALID AIV678_IMPORT_ABORT;\n" + after
+dump.write_bytes(sql)
+record = json.loads(manifest.read_text())
+record.update(sql_sha256=hashlib.sha256(sql).hexdigest(), sql_bytes=len(sql))
+manifest.write_text(json.dumps(record))
+print(before.count(b";\n") + 1)
+PY
+        fi
+        ;;
+    esac
 fi
 if [ "$FAULT" = migration_failure ] && [ "$1" = create ] && [ "$2" = --name ] && [ "$3" = "$STAGE" ]; then
     id=$("$ENGINE" "$@")
@@ -57,7 +91,7 @@ def abort_probe(apps, schema_editor):
     raise RuntimeError("AIV501_TEST_MIGRATION_ABORT")
 
 class Migration(migrations.Migration):
-    dependencies = [("core", "0062_pilot_http_decision")]
+    dependencies = [("core", "0064_trace_assistant_verdict_display")]
     operations = [migrations.RunPython(abort_probe)]
 """
 
@@ -70,9 +104,17 @@ def verify_diagnostics(home, name, stderr, fault):
             "Missing or inaccessible private upgrade diagnostics.")
     raw = reports[0].read_text(encoding="utf-8")
     record = json.loads(raw)
-    require("AIV501_TEST_MIGRATION_ABORT" not in raw + stderr and record["oom_killed"] is False,
+    require("AIV501_TEST_MIGRATION_ABORT" not in raw + stderr and "AIV678_IMPORT_ABORT" not in raw + stderr
+            and record["oom_killed"] is False,
             "Unsafe diagnostics or unexpected out-of-memory termination.")
-    if fault == "migration_failure":
+    if fault in ("import_failure", "nonempty_target"):
+        require(record["phase"] == "import" and record["state"] == "exited" and record["error"]
+                and record["exit_code"] == (4 if fault == "import_failure" else 2),
+                "Expected an import error or nonempty target refusal.")
+        if fault == "import_failure":
+            expected = int((home / "import-index").read_text())
+            require(record["statement_index"] == expected > 1, "Import did not fail at the injected statement.")
+    elif fault == "migration_failure":
         require((home / "probe-ran").is_file() and record["state"] == "exited" and record["exit_code"] > 0
                 and "RuntimeError" in record["events"], "Expected a failed Django migration.")
     else:
@@ -123,13 +165,16 @@ def fail_upgrade(installer, directory, name, original, fault, env):
         env = {**env, "HOME": str(home), "DOCKER_CONFIG": env.get("DOCKER_CONFIG", str(Path.home() / ".docker"))}
         interrupted = fault in ("interruption", "before_cutover", "after_cutover")
         probe_env = env.copy()
-        if fault in ("low_disk", "migration_failure", "before_cutover", "after_cutover"):
+        if fault in ("low_disk", "migration_failure", "before_cutover", "after_cutover",
+                     "import_failure", "nonempty_target"):
             wrapper = home / "docker"
             wrapper.write_text(DOCKER)
             wrapper.chmod(0o700)
             (home / "probe.py").write_text(MIGRATION)
             probe_env.update(PATH=str(home) + os.pathsep + env["PATH"], ENGINE=shutil.which("docker"),
-                             ORIGINAL=original, BACKUP=name + "-before-upgrade", SOURCE_VOLUME=name + "-data",
+                             ORIGINAL=original, BACKUP=name + "-before-upgrade", SOURCE_VOLUME=AIO["source_volume"](name),
+                             TARGET_VOLUME=AIO["upgraded_volume"](name), DUMP_VOLUME=AIO["dump_volume"](name),
+                             IMPORT=name + "-upgrade-import",
                              STAGE=name + "-upgrade-check", FAULT=fault)
         base = [*installer, "--name", name, "--timeout", "1" if fault == "health_failure" else "600"]
         args = [*base, "--from-dir", str(directory), "--upgrade"]
@@ -149,10 +194,12 @@ def fail_upgrade(installer, directory, name, original, fault, env):
                 "low_disk": "Insufficient disk space",
                 "migration_failure": "did not become ready during migration",
                 "health_failure": "did not become ready during migration",
+                "import_failure": "seekdb import failed (exit 4)",
+                "nonempty_target": "seekdb import failed (exit 2)",
             }[fault]
             require(result.returncode == 1 and reason in result.stderr,
                     f"The installer did not reject {fault} for the expected reason.")
-        if fault in ("migration_failure", "health_failure", "interruption"):
+        if fault in ("migration_failure", "health_failure", "interruption", "import_failure", "nonempty_target"):
             verify_diagnostics(home, name, result.stderr, fault)
 
 
@@ -166,7 +213,7 @@ def verify_preflight(name, original, platform, fail):
         docker("rename", original, name, name="Restore source name")
 
     holder = docker("create", "--pull", "never", "--platform", platform, "--network", "none",
-                    "--mount", f"type=volume,source={name}-data,target=/data,readonly,volume-nocopy",
+                    "--mount", f"type=volume,source={AIO['source_volume'](name)},target=/data,readonly,volume-nocopy",
                     inspect("container", original, ".Image"), name="Hold source volume read-only")
     try:
         fail(name, original, "shared_volume")

@@ -162,7 +162,7 @@ class CandidateTests(unittest.TestCase):
         self.manifest_path = self.root / "all-in-one-manifest.json"
         self.raw = b"one synthetic Docker tar fixture"
         self.manifest = {
-            "profile": "all-in-one", "schema_version": 1, "platform": "linux/amd64",
+            "profile": "all-in-one", "schema_version": 2, "platform": "linux/amd64",
             "release_tag": TAG, "base_release": TAG, "image_id": "sha256:" + "b" * 64,
             "image_tag": f"aiv-all-in-one:{TAG[1:]}-amd64",
             "source_candidate": {
@@ -208,6 +208,12 @@ class CandidateTests(unittest.TestCase):
             ):
                 read_candidate(self.root, "amd64", source, build)
 
+    def test_offline_candidate_requires_the_migrated_manifest_schema(self):
+        self.manifest["schema_version"] = 1
+        self.write_inventory()
+        with self.assertRaisesRegex(QualificationError, "source, attempt and native architecture"):
+            read_candidate(self.root, "amd64", SOURCE, BUILD)
+
     def test_candidate_cannot_use_the_other_platforms_cli(self):
         self.manifest["agent_cli"]["archive"] = "aiv-linux-arm64.tar.gz"
         self.write_inventory()
@@ -252,7 +258,7 @@ class CandidateTests(unittest.TestCase):
                     installer.preview_manifest(self.root, None, "linux/amd64")
 
     def test_installer_still_accepts_a_trusted_legacy_offline_bundle(self):
-        self.manifest.update(profile="all-in-one-preview", release_tag=f"all-in-one-preview-{TAG}",
+        self.manifest.update(schema_version=1, profile="all-in-one-preview", release_tag=f"all-in-one-preview-{TAG}",
                              base_release=f"delivery-{TAG}")
         self.manifest["agent_cli"]["binary_sha256"] = "c" * 64
         (self.root / "release-manifest.json").unlink()

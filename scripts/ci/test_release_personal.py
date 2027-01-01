@@ -14,6 +14,7 @@ class PersonalReleaseTests(unittest.TestCase):
     setUp = fixtures.CandidateTests.setUp
     assemble = fixtures.CandidateTests.assemble
     module = fixtures.CandidateTests.module
+    api = fixtures.CandidateTests.api
     smoke_summary = fixtures.CandidateTests.smoke_summary
 
     def read_daily(self, acceptance):
@@ -39,7 +40,7 @@ class PersonalReleaseTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             module.verify_frozen(self.directory, base, **candidate)
 
-    def personal_assets(self, product):
+    def personal_assets(self, product, *, legacy_daily=False):
         from release_assets import PERSONAL_ARCHITECTURES, PERSONAL_ATTACHMENTS, personal_files, write_checksums
         from release_personal import expected_receipts
 
@@ -57,7 +58,7 @@ class PersonalReleaseTests(unittest.TestCase):
             name, archive, compact = personal_files(arch)
             cli = f"aiv-linux-{'x64' if arch == 'amd64' else 'arm64'}.tar.gz"
             meta = {
-                "schema_version": 1, "profile": "all-in-one", "platform": f"linux/{arch}",
+                "schema_version": 1 if legacy_daily else 2, "profile": "all-in-one", "platform": f"linux/{arch}",
                 "release_tag": source["release_tag"], "base_release": source["release_tag"],
                 "source_candidate": source, "image_id": f"sha256:{'a' * 64}",
                 "image_tag": f"aiv-all-in-one:fixture-{arch}", "tar_sha256": "b" * 64,
@@ -70,7 +71,8 @@ class PersonalReleaseTests(unittest.TestCase):
             }
             (self.directory / name).write_text(json.dumps(meta))
         write_checksums(self.directory)
-        return expected_receipts(self.directory, module.asset_inventory(self.directory, product), product)
+        return expected_receipts(self.directory, module.asset_inventory(self.directory, product), product,
+                                 legacy_daily=legacy_daily)
 
     def test_final_receipt_requires_both_architectures_and_qualified_archive_bytes(self):
         from release_assets import PERSONAL_ATTACHMENTS, personal_files, write_checksums
@@ -105,6 +107,76 @@ class PersonalReleaseTests(unittest.TestCase):
                     module.freeze(self.directory, smokes, personal=receipts, **candidate)
                 path.write_bytes(original)
 
+    def test_daily_recovery_uses_the_original_upgrade_requirement(self):
+        from release_assets import write_checksums
+        from release_personal import expected_upgrade_receipts
+        from test_release import plan
+
+        def api(path):
+            response = fixtures.CandidateTests.daily_recovery_api(self, path)
+            if "/jobs?" in path:
+                jobs = response["jobs"]
+                for arch in ("amd64", "arm64"):
+                    jobs.append(dict(jobs[0], id=len(jobs) + 1, name=f"Personal Edition (linux/{arch})"))
+                response["total_count"] = len(jobs)
+            return response
+
+        module = self.module()
+        daily = plan(version="0.8.1", date="20261230", personal_edition=True)
+        path = self.directory / "release-plan.json"
+        path.write_text(json.dumps(daily))
+        self.assemble()
+        product = json.loads((self.directory / "release-manifest.json").read_text())
+        smokes = {backend: module.smoke_identity(self.directory, backend) for backend in module.BACKENDS}
+        personal = self.personal_assets(product)
+        candidate = dict(repository=fixtures.REPOSITORY, source_sha=fixtures.SHA, build_id="123.2")
+        recovery = dict(repository=fixtures.REPOSITORY, source_sha=None, candidate_run_id="123",
+                        candidate_run_attempt="2", api_fn=api, allow_daily_recovery=True)
+        frozen = module.freeze(self.directory, smokes, personal=personal,
+                               personal_upgrades=expected_upgrade_receipts(personal), **candidate)
+        module.verify_remote_candidate(self.directory, frozen, **recovery)
+        del frozen["personal_upgrades"]
+        with self.assertRaisesRegex(ValueError, "upgrade"):
+            module.verify_remote_candidate(self.directory, frozen, **recovery)
+
+        del daily["personal_upgrade"]
+        path.write_text(json.dumps(daily))
+        frozen["personal_edition"] = self.personal_assets(product, legacy_daily=True)
+        with self.assertRaisesRegex(ValueError, "asset bytes"):
+            module.verify_remote_candidate(self.directory, frozen, **recovery)
+
+        frozen["assets"] = module.asset_inventory(self.directory, product)
+        self.assertTrue(module.verify_remote_candidate(self.directory, frozen, **recovery)["publication_recovery"])
+        with self.assertRaisesRegex(ValueError, "Personal Edition manifest"):
+            module.freeze(self.directory, smokes, personal=frozen["personal_edition"], **candidate)
+
+    def test_daily_recovery_keeps_the_current_manifest_after_the_upgrade_window(self):
+        from test_release import plan
+
+        def api(path):
+            response = fixtures.CandidateTests.daily_recovery_api(self, path)
+            if "/jobs?" in path:
+                jobs = response["jobs"]
+                for arch in ("amd64", "arm64"):
+                    jobs.append(dict(jobs[0], id=len(jobs) + 1, name=f"Personal Edition (linux/{arch})"))
+                response["total_count"] = len(jobs)
+            return response
+
+        module = self.module()
+        daily = plan(version="0.8.3", date="20261230", personal_edition=True)
+        self.assertNotIn("personal_upgrade", daily)
+        (self.directory / "release-plan.json").write_text(json.dumps(daily))
+        self.assemble()
+        product = json.loads((self.directory / "release-manifest.json").read_text())
+        smokes = {backend: module.smoke_identity(self.directory, backend) for backend in module.BACKENDS}
+        personal = self.personal_assets(product)
+        frozen = module.freeze(self.directory, smokes, personal=personal, repository=fixtures.REPOSITORY,
+                               source_sha=fixtures.SHA, build_id="123.2")
+        recovered = module.verify_remote_candidate(
+            self.directory, frozen, repository=fixtures.REPOSITORY, source_sha=None, candidate_run_id="123",
+            candidate_run_attempt="2", api_fn=api, allow_daily_recovery=True)
+        self.assertTrue(recovered["publication_recovery"])
+
     def upgrade_candidate(self):
         import windows_release_cli as windows
         from release_personal import expected_upgrade_receipts
@@ -112,7 +184,7 @@ class PersonalReleaseTests(unittest.TestCase):
         from test_windows_release_cli import pe_header
 
         module = self.module()
-        self.plan = plan(version="0.8.1", event="push", ref="refs/tags/v0.8.1")
+        self.plan = plan(version="0.8.2", event="push", ref="refs/tags/v0.8.2")
         (self.directory / "release-plan.json").write_text(json.dumps(self.plan))
         root = self.directory.parent
         (root / "aiv.exe").write_bytes(pe_header(0x8664))
@@ -122,7 +194,7 @@ class PersonalReleaseTests(unittest.TestCase):
         product = json.loads((self.directory / "release-manifest.json").read_text())
         smokes = {backend: module.smoke_identity(self.directory, backend) for backend in module.BACKENDS}
         proof = windows.receipt_identity(self.directory / windows.ASSET, source_sha=fixtures.SHA,
-                                         build_id="123.2", product_version="0.8.1")
+                                         build_id="123.2", product_version="0.8.2")
         candidate = dict(repository=fixtures.REPOSITORY, source_sha=fixtures.SHA, build_id="123.2")
         base = module.freeze(self.directory, smokes, base_only=True, windows_cli=proof, **candidate)
         module.verify_frozen(self.directory, base, base_only=True, **candidate)
@@ -138,8 +210,7 @@ class PersonalReleaseTests(unittest.TestCase):
             (root / f"personal-{arch}.json").write_text(json.dumps(receipts[arch]))
             directory = root / "upgrades" / arch
             directory.mkdir(parents=True)
-            for tag in ("v0.7.1", "v0.8.0"):
-                (directory / f"{tag}-{arch}.json").write_text(json.dumps(upgrades[arch][tag]))
+            (directory / f"v0.8.1-{arch}.json").write_text(json.dumps(upgrades[arch]["v0.8.1"]))
         output = root / "candidate-acceptance.json"
         env = dict(GITHUB_REPOSITORY=fixtures.REPOSITORY, GITHUB_SHA=fixtures.SHA,
                    GITHUB_RUN_ID="123", GITHUB_RUN_ATTEMPT="2")
@@ -150,7 +221,7 @@ class PersonalReleaseTests(unittest.TestCase):
         self.assertEqual(json.loads(output.read_text())["personal_upgrades"], upgrades)
         return output, candidate, env
 
-    def test_v081_upgrade_receipts_bind_both_releases_and_all_checks(self):
+    def test_v082_upgrade_receipts_bind_both_releases_and_all_checks(self):
         from release_personal import read_upgrade_receipts
 
         module = self.module()
@@ -158,27 +229,28 @@ class PersonalReleaseTests(unittest.TestCase):
         frozen = json.loads(output.read_text())
         module.verify_frozen(self.directory, frozen, **candidate)
         directory = output.parent / "upgrades"
-        (directory / "arm64" / "v0.7.1-arm64.json").rename(directory / "amd64" / "v0.7.1-arm64.json")
+        (directory / "arm64" / "v0.8.1-arm64.json").rename(directory / "amd64" / "v0.8.1-arm64.json")
         with self.assertRaisesRegex(ValueError, "upgrade"):
             read_upgrade_receipts(directory)
         for key, value in (("platform", "linux/amd64"), ("status", "failed")):
             with self.subTest(key=key), self.assertRaisesRegex(ValueError, "upgrade"):
                 changed = copy.deepcopy(frozen)
-                changed["personal_upgrades"]["arm64"]["v0.7.1"][key] = value
+                changed["personal_upgrades"]["arm64"]["v0.8.1"][key] = value
                 module.verify_frozen(self.directory, changed, **candidate)
         for section, key, value in (
                 ("source", "release_tag", "v0.8.0"), ("source", "image_id", "sha256:" + "0" * 64),
-                ("source", "manifest_sha256", "0" * 64), ("source", "installer_sha256", "0" * 64),
+                ("source", "checksums_sha256", "0" * 64), ("source", "installer_sha256", "0" * 64),
                 ("target", "build_id", "123.1"), ("target", "source_sha", "f" * 40),
                 ("target", "image_id", "sha256:" + "1" * 64), ("target", "installer_sha256", "1" * 64),
                 ("target", "manifest_sha256", "1" * 64), ("checks", "interruption", 1),
-                ("checks", "reingest_after_recreation", False), ("checks", "raw_log", "PRIVATE")):
+                ("checks", "reingest_after_recreation", False), ("checks", "raw_log", "PRIVATE"),
+                ("checks", "import_failure", False), ("checks", "crash_recreation", False)):
             with self.subTest(section=section, key=key), self.assertRaisesRegex(ValueError, "upgrade"):
                 changed = copy.deepcopy(frozen)
-                changed["personal_upgrades"]["arm64"]["v0.7.1"][section][key] = value
+                changed["personal_upgrades"]["arm64"]["v0.8.1"][section][key] = value
                 module.verify_frozen(self.directory, changed, **candidate)
 
-    def test_formal_recovery_rechecks_v081_upgrades_against_the_original_attempt(self):
+    def test_formal_recovery_rechecks_v082_upgrades_against_the_original_attempt(self):
         import release_publish
         from release_assets import file_sha256
         from test_release import LIVE_REPOSITORY
@@ -187,7 +259,7 @@ class PersonalReleaseTests(unittest.TestCase):
         journal = output.with_name("journal.json")
         identity = release_publish.formal_journal_identity(self.plan, fixtures.REPOSITORY, file_sha256(output))
         journal.write_text(json.dumps(dict(identity, release={}, previous_stable=None)))
-        env.update(GITHUB_RUN_ID="456", GITHUB_RUN_ATTEMPT="1", GITHUB_REF="refs/tags/v0.8.1")
+        env.update(GITHUB_RUN_ID="456", GITHUB_RUN_ATTEMPT="1", GITHUB_REF="refs/tags/v0.8.2")
         args = ["release_publish.py", "publish", "--directory", str(self.directory), "--acceptance", str(output),
                 "--recover-formal", "--formal-journal", str(journal)]
         with patch.dict(os.environ, env), patch("sys.argv", args), \
@@ -198,7 +270,7 @@ class PersonalReleaseTests(unittest.TestCase):
             publish.assert_called_once()
             self.assertTrue(publish.call_args.kwargs["recover"])
         frozen = json.loads(output.read_text())
-        del frozen["personal_upgrades"]["amd64"]["v0.8.0"]
+        del frozen["personal_upgrades"]["amd64"]["v0.8.1"]
         output.write_text(json.dumps(frozen))
         with patch.dict(os.environ, env), patch("sys.argv", args), patch("release_publish.api") as api:
             with self.assertRaisesRegex(ValueError, "upgrade"):
@@ -226,7 +298,21 @@ class PersonalReleaseTests(unittest.TestCase):
         self.assertCountEqual([step["with"] for step in downloads], [
             {"name": "personal-upgrades-${{ github.run_attempt }}-" + arch, "path": "receipts/upgrades/" + arch}
             for arch in ("amd64", "arm64")])
-        for step in downloads:
-            self.assertIn("needs.prepare.outputs.product_version == '0.8.1'", step["if"])
+        upgrade, = [step for step in personal["steps"] if "upgrade_smoke.py" in step.get("run", "")]
+        self.assertIn("--source-tag v0.8.1", upgrade["run"])
+        self.assertIn('--acceptance "$RUNNER_TEMP/upgrades/v0.8.1-$PERSONAL_ARCH.json"', upgrade["run"])
+        for step in [upgrade, *downloads]:
+            self.assertEqual(step["if"], "needs.prepare.outputs.personal_upgrade == 'true'")
         for name in ("preflight", "publish-development", "publish-stable"):
             self.assertIn("personal-acceptance", jobs[name]["needs"])
+
+    def test_upgrade_gate_covers_branch_rehearsals_and_the_next_release(self):
+        from test_release import plan
+
+        for version in ("0.8.1", "0.8.2"):
+            with self.subTest(version=version):
+                daily = plan(version=version, personal_edition=True)
+                preview = plan(version=version, event="workflow_dispatch", release_preview=True)
+                self.assertIs(daily["personal_upgrade"], True)
+                self.assertIs(preview["personal_upgrade"], True)
+                self.assertNotIn("personal_upgrade", plan(version=version))

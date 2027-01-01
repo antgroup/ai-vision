@@ -42,13 +42,14 @@ class Platform:
             ProxyHandler({}), NoRedirects(), HTTPCookieProcessor(self.cookies)
         )
 
-    def api(self, path, *, body=None, params=None):
+    def api(self, path, *, body=None, params=None, method=None):
         csrf = next((cookie.value for cookie in self.cookies if cookie.name == "csrftoken"), "")
         target = self.origin + "/api/v1" + path
         if params:
             target += "?" + urlencode(params)
         request = Request(
             target,
+            method=method,
             data=json.dumps(body).encode() if body is not None else None,
             headers={
                 "Accept": "application/json",
@@ -151,7 +152,7 @@ def wait_for_trace(client, space_id, demo, *, comparison=False, timeout=75):
                 raise
         else:
             if detail and trace_complete(detail, trace_id, span_count):
-                return
+                return detail
         time.sleep(1)
     raise DemoError("The sample Trace did not become readable before the timeout.")
 

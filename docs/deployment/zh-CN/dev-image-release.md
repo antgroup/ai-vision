@@ -190,12 +190,15 @@ Claude 内部和进程端到端 p95 均低于 50 ms，以及 Claude PostToolUse 
 最终的 `release-assets` 与 `release-acceptance` 保留分布式附件，加入个人版
 安装器、清单、压缩包和验收凭证。晋级使用最终凭证，安装下载使用固定版本 Release。
 
-当产品版本为 `0.8.1` 时，两个原生 Linux 架构的作业会分别从 v0.7.1 和 v0.8.0
-升级到候选包。每条路径都要验证预检能拦截异常，并验证迁移失败、就绪超时和安装器中断后的恢复。
-每次恢复、升级和重建容器后，都要用原凭据读取历史数据、写入并读回新数据。
-最终验收会用历史发布和候选包核对 `personal-upgrades-<attempt>-<architecture>` 中的四份回执，
-将结果写入 `candidate-acceptance.json` 的 `personal_upgrades` 字段。发布和重试时会重新核验。参阅
-[个人版原地升级和恢复步骤](../../../deploy/all-in-one/README.md#upgrade-an-existing-personal-edition-instance)。
+基于 `0.8.1` 或 `0.8.2` 的个人版候选包（含 Daily 和正式预演）在两个原生 Linux
+架构上都要从已发布的 v0.8.1 迁移至 seekdb 1.4.1。作业验证导入失败后的恢复，
+以及强制终止并重建容器后用原凭据读写 Trace 的能力。
+`personal-migration-<attempt>-<architecture>` 保留脱敏的数据库清单、耗时和 Trace 验证结果。
+最终验收将两份 `personal-upgrades-<attempt>-<architecture>` 回执写入
+`candidate-acceptance.json` 的 `personal_upgrades` 字段。发布和重试时会重新核验两份回执。
+如果旧 Daily 候选包的冻结计划 `release-plan.json` 中没有 `personal_upgrade` 字段，
+仍可在没有这两份回执的情况下恢复滚动版本的元数据。参阅
+[个人版迁移和恢复步骤](../../../deploy/all-in-one/README.md#upgrade-an-existing-personal-edition-instance)。
 
 ## 审阅并推进冻结候选
 

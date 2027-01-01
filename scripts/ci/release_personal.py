@@ -20,47 +20,28 @@ UPGRADE_CHECKS = (
     "account", "space", "agent", "pricing", "diagnosis", "settings", "original_key",
     "old_trace", "new_trace", "backup", "recreation", "cleanup", "migration_failure",
     "health_failure", "interruption", "shared_volume", "telemetry", "reingest_after_recreation",
-    "ownership", "low_disk", "diagnostics",
+    "ownership", "low_disk", "diagnostics", "engine_versions", "schema_row_counts",
+    "failed_trace", "import_failure", "nonempty_target", "third_trace", "crash_recreation",
 )
-# From the published SHA256SUMS and per-platform manifests. Publication and
-# recovery can check both ends of each upgrade without downloading old assets.
+# The pinned SHA256SUMS covers the published manifests and installer.
 UPGRADE_SOURCES = {
-    "v0.7.1": {
-        "source_sha": "dbf37808ca679fcc81c38383c77824912d1cd5a3",
-        "build_id": "48422640920.2",
-        "installer_sha256": "70b38f359101935c911ae5df3de85307505fbbfa274ecee3fe91b744a6e349c8",
-        "amd64": {
-            "manifest_sha256": "018888e52a36594cf3772d3ed385b462da11b164d4dffba8087775e2b860ee08",
-            "image_id": "sha256:4229daa4f63cfd4eff387a36070024f3b85bd9339a701eaa276f018c2bbbb9b5",
-        },
-        "arm64": {
-            "manifest_sha256": "df5d6fe134bcab2920173fbbdb269af6cc655c14f13d1317d035b37ebf86bbf4",
-            "image_id": "sha256:86d77b9ccae014a8d126821655277024d2170d3a0de49a27a5a3b8a43acbd809",
-        },
-    },
-    "v0.8.0": {
-        "source_sha": "f35f66eb0f07623b96ae364684ea042aaf631ba6",
-        "build_id": "51019347810.1",
-        "installer_sha256": "43020ca597fbe4c4390574a3d928c88387f032c77e9533696544f91625d78610",
-        "amd64": {
-            "manifest_sha256": "11df86e096ca0f402d2e8d715508ca6e054c4c6f8d1818fef3d8dc7c90bda54c",
-            "image_id": "sha256:625493fbcd1cf289e50b39138cd62ae81fb353f550a387c53d3fc37562ae6a9d",
-        },
-        "arm64": {
-            "manifest_sha256": "cece3fd00d9c983b160c8f532b01ffd473090c244fb8270172bb7fd12adc6270",
-            "image_id": "sha256:ec4ab6fc5c4d622db30678cd71e56ba6a3f18e5d3b0df2680ca2a0963b5181aa",
-        },
+    "v0.8.1": {
+        "source_sha": "480d5234b87e661c694ba0c1d227a4a779a2de2d",
+        "checksums_sha256": "c92054c283530afe7aa39e5a02eb2b4d8f152e4f6e5621b55dee0092a21589df",
+        "installer_sha256": "bc621afda684ce4ff140db493e029d997b0cec0b53ec5c2a78884dc7dc7265f4",
+        "amd64": {"image_id": "sha256:5a5315aed94b7692c6aea3f0e077791e22257d2a78034a9bfefa624b66ee6fe3"},
+        "arm64": {"image_id": "sha256:5ab5b97a7a93bb0b30bc292f04858c9de4c64ecce358f9c699a70638bb39aadb"},
     },
 }
 
 
-def edition_identity(inventory, metadata, product, architecture):
+def edition_identity(inventory, metadata, product, architecture, *, legacy_daily):
     platform = f"linux/{architecture}"
     manifest, gzip_name, zstd_name = personal_files(architecture)
     cli = f"aiv-linux-{'x64' if architecture == 'amd64' else 'arm64'}.tar.gz"
     source = {key: product[key] for key in ("source_repository", "source_sha", "release_tag", "build_id")}
     expected = {
-        "schema_version": 1,
+        "schema_version": 1 if legacy_daily else 2,
         "profile": "all-in-one",
         "platform": platform,
         "release_tag": product["release_tag"],
@@ -105,13 +86,14 @@ def edition_identity(inventory, metadata, product, architecture):
     }
 
 
-def expected_receipts(directory, inventory, product):
+def expected_receipts(directory, inventory, product, *, legacy_daily=False):
     return {
         architecture: edition_identity(
             inventory,
             json.loads((directory / personal_files(architecture)[0]).read_text()),
             product,
             architecture,
+            legacy_daily=legacy_daily,
         )
         for architecture in PERSONAL_ARCHITECTURES
     }
@@ -138,7 +120,7 @@ def expected_upgrade_receipts(personal):
         target["installer_sha256"] = receipt["helpers_sha256"]["install-all-in-one.py"]
         result[arch] = {}
         for tag, release in UPGRADE_SOURCES.items():
-            source = {key: release[key] for key in ("source_sha", "build_id", "installer_sha256")}
+            source = {key: release[key] for key in ("source_sha", "checksums_sha256", "installer_sha256")}
             if release[arch]["image_id"] == target["image_id"]:
                 raise ValueError("Personal Edition upgrade requires distinct source and target images")
             result[arch][tag] = {

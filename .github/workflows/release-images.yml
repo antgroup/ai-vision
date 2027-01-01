@@ -151,6 +151,7 @@ jobs:
       candidate_tag: ${{ steps.plan.outputs.candidate_tag }}
       tier: ${{ steps.plan.outputs.tier }}
       personal_edition: ${{ steps.plan.outputs.personal_edition }}
+      personal_upgrade: ${{ steps.plan.outputs.personal_upgrade }}
       sdk_coverage: ${{ steps.reuse.outputs.sdk_coverage }}
       reuse_hooks: ${{ steps.reuse.outputs.reuse_hooks }}
     steps:
@@ -664,7 +665,7 @@ jobs:
           - architecture: arm64
             runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: ${{ needs.prepare.outputs.product_version == '0.8.1' && 150 || 75 }}
+    timeout-minutes: ${{ needs.prepare.outputs.personal_upgrade == 'true' && 150 || 75 }}
     permissions:
       contents: read
     env:
@@ -707,17 +708,23 @@ jobs:
             --output "$RUNNER_TEMP/personal-assets"
           python3 deploy/all-in-one/smoke.py --directory "$RUNNER_TEMP/personal-assets" \
             --architecture "$PERSONAL_ARCH" --receipt "$RUNNER_TEMP/personal-$PERSONAL_ARCH.json"
-      - name: Verify both in-place upgrades against the packaged v0.8.1 candidate
-        if: needs.prepare.outputs.product_version == '0.8.1'
+      - name: Verify logical migration from v0.8.1 and recovery on the packaged candidate
+        if: needs.prepare.outputs.personal_upgrade == 'true'
         run: |
           set -euo pipefail
-          for source in v0.7.1 v0.8.0; do
-            python3 deploy/all-in-one/upgrade_smoke.py --source-tag "$source" \
-              --target-dir "$RUNNER_TEMP/personal-assets" --architecture "$PERSONAL_ARCH" \
-              --receipt "$RUNNER_TEMP/upgrades/$source-$PERSONAL_ARCH.json"
-          done
+          python3 deploy/all-in-one/upgrade_smoke.py --source-tag v0.8.1 \
+            --target-dir "$RUNNER_TEMP/personal-assets" --architecture "$PERSONAL_ARCH" \
+            --receipt "$RUNNER_TEMP/migration-$PERSONAL_ARCH.json" \
+            --acceptance "$RUNNER_TEMP/upgrades/v0.8.1-$PERSONAL_ARCH.json"
       - uses: actions/upload-artifact@v4
-        if: needs.prepare.outputs.product_version == '0.8.1'
+        if: needs.prepare.outputs.personal_upgrade == 'true'
+        with:
+          name: personal-migration-${{ github.run_attempt }}-${{ matrix.architecture }}
+          path: ${{ runner.temp }}/migration-${{ matrix.architecture }}.json
+          if-no-files-found: error
+          retention-days: 14
+      - uses: actions/upload-artifact@v4
+        if: needs.prepare.outputs.personal_upgrade == 'true'
         with:
           name: personal-upgrades-${{ github.run_attempt }}-${{ matrix.architecture }}
           path: ${{ runner.temp }}/upgrades/*.json
@@ -785,12 +792,12 @@ jobs:
           pattern: personal-smoke-${{ github.run_attempt }}-*
           path: receipts
           merge-multiple: true
-      - if: needs.prepare.outputs.product_version == '0.8.1'
+      - if: needs.prepare.outputs.personal_upgrade == 'true'
         uses: actions/download-artifact@v4
         with:
           name: personal-upgrades-${{ github.run_attempt }}-amd64
           path: receipts/upgrades/amd64
-      - if: needs.prepare.outputs.product_version == '0.8.1'
+      - if: needs.prepare.outputs.personal_upgrade == 'true'
         uses: actions/download-artifact@v4
         with:
           name: personal-upgrades-${{ github.run_attempt }}-arm64

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from daily import PUBLIC_REPOSITORY, candidate, stage_export, stage_metadata, validate_payload
+from daily import PUBLIC_REPOSITORY, candidate, file_digest, package, stage_export, stage_metadata, validate_payload
 
 
 def exported(*entries):
@@ -43,6 +43,26 @@ class DailyPayloadTests(unittest.TestCase):
                         self.assertEqual(candidate(root, receipt, expected_source=source), (manifest, acceptance))
                         verify.assert_called_once_with(root, acceptance, repository=PUBLIC_REPOSITORY,
                                                        source_sha=source, build_id="31.2", base_only=True)
+
+    def test_package_marks_bundles_incompatible_with_the_published_installer(self):
+        with tempfile.TemporaryDirectory() as workspace:
+            root = Path(workspace)
+            cli = root / "aiv-linux-x64.tar.gz"
+            elf = b"\x7fELF\x02\x01\x01" + b"\x00" * 11 + b"\x3e\x00"
+            with tarfile.open(cli, "w:gz") as bundle:
+                member = tarfile.TarInfo("aiv")
+                member.size = len(elf)
+                bundle.addfile(member, io.BytesIO(elf))
+            image = root / "image.tar.gz"
+            image.write_bytes(b"image")
+            acceptance = {"assets": {cli.name: {"size": cli.stat().st_size, "sha256": file_digest(cli)}}}
+            receipt = {"platform": "linux/amd64", "archive_bytes": 5, "archive_sha256": file_digest(image),
+                       "image_id": "sha256:" + "a" * 64, "image_tag": "aiv-all-in-one:fixture"}
+            manifest = {"product_version": "0.8.2", "source_repository": PUBLIC_REPOSITORY,
+                        "source_sha": "a" * 40, "release_tag": "v0.8.2", "build_id": "31.2"}
+            package(root, manifest, acceptance, image, receipt, root / "out")
+            written = json.loads((root / "out/all-in-one-manifest.json").read_text())
+            self.assertEqual(written["schema_version"], 2)
 
     def test_backend_relocates_its_entrypoint_and_never_materializes_archive_symlinks(self):
         with tempfile.TemporaryDirectory() as temporary:

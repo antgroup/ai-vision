@@ -13,6 +13,7 @@ import windows_release_cli
 from product_registry import IMAGE_ROLES, require_product_repository
 from release_assets import PERSONAL_ARCHITECTURES, file_sha256, release_asset_names
 from release_personal import expected_receipts, expected_upgrade_receipts, read_upgrade_receipts
+from release_plan import requires_personal_upgrade
 from release_publish import api, validate_bundle
 
 BACKENDS = ("oceanbase", "seekdb")
@@ -72,7 +73,7 @@ def sanitize_smoke(summary, directory, backend):
 
 
 def freeze(directory, receipts, *, repository, source_sha, build_id, base_only=False,
-           personal=None, personal_upgrades=None, windows_cli=None):
+           personal=None, personal_upgrades=None, windows_cli=None, allow_daily_recovery=False):
     plan, _ = validate_bundle(directory, source_sha, build_id, repository=repository, base_only=base_only)
     expected_smokes = {backend: smoke_identity(directory, backend) for backend in BACKENDS}
     if receipts != expected_smokes:
@@ -83,21 +84,23 @@ def freeze(directory, receipts, *, repository, source_sha, build_id, base_only=F
                   "source_sha": source_sha, "build_id": build_id,
                   "product_version": plan["product_version"], "release_tag": plan["release_tag"],
                   "assets": assets, "smokes": expected_smokes}
+    legacy_daily = (allow_daily_recovery and plan["channel"] == "daily"
+                    and requires_personal_upgrade(plan) and "personal_upgrade" not in plan)
     if base_only:
         if not manifest.get("personal_edition") or personal is not None:
             raise ValueError("only a Personal Edition candidate can use base-only acceptance")
         acceptance["phase"] = "base"
     elif manifest.get("personal_edition"):
-        expected = expected_receipts(directory, assets, manifest)
+        expected = expected_receipts(directory, assets, manifest, legacy_daily=legacy_daily)
         if personal != expected:
             raise ValueError("qualification requires both exact native Personal Edition receipts")
         acceptance["personal_edition"] = expected
     elif personal is not None:
         raise ValueError("unexpected Personal Edition receipts")
-    if "personal_edition" in acceptance and plan["product_version"] == "0.8.1":
+    if "personal_edition" in acceptance and requires_personal_upgrade(plan) and not legacy_daily:
         upgrades = expected_upgrade_receipts(acceptance["personal_edition"])
         if json.dumps(personal_upgrades, sort_keys=True) != json.dumps(upgrades, sort_keys=True):
-            raise ValueError("qualification requires all four exact Personal Edition upgrade receipts")
+            raise ValueError("qualification requires both exact Personal Edition upgrade receipts from v0.8.1")
         acceptance["personal_upgrades"] = upgrades
     elif personal_upgrades is not None:
         raise ValueError("unexpected Personal Edition upgrade receipts")
@@ -114,12 +117,13 @@ def freeze(directory, receipts, *, repository, source_sha, build_id, base_only=F
     return acceptance
 
 
-def verify_frozen(directory, acceptance, *, repository, source_sha, build_id, base_only=False):
+def verify_frozen(directory, acceptance, *, repository, source_sha, build_id, base_only=False,
+                  allow_daily_recovery=False):
     if not isinstance(acceptance, dict) or acceptance != freeze(
         directory, acceptance.get("smokes"), repository=repository, source_sha=source_sha,
         build_id=build_id, base_only=base_only, personal=acceptance.get("personal_edition"),
         personal_upgrades=acceptance.get("personal_upgrades"),
-        windows_cli=acceptance.get("windows_cli"),
+        windows_cli=acceptance.get("windows_cli"), allow_daily_recovery=allow_daily_recovery,
     ):
         raise ValueError("acceptance differs from frozen source, attempt or asset bytes")
 
@@ -160,7 +164,8 @@ def verify_remote_candidate(directory, acceptance, *, repository, source_sha,
                 or source_sha not in (None, original_source)):
             raise ValueError("Daily recovery requires the frozen Daily source commit")
         source_sha = original_source
-    verify_frozen(directory, acceptance, repository=repository, source_sha=source_sha, build_id=build_id)
+    verify_frozen(directory, acceptance, repository=repository, source_sha=source_sha, build_id=build_id,
+                  allow_daily_recovery=allow_daily_recovery)
     repo = api_fn(f"repos/{repository}")
     branch = repo.get("default_branch")
     if (repo.get("full_name") != repository or repo.get("visibility") != "public"

@@ -93,7 +93,8 @@ def read_candidate(directory, architecture, source_sha, build_id, *, registry=Fa
     identity = manifest["source_candidate"]
     tag = manifest["release_tag"]
     require(
-        type(manifest["schema_version"]) is int and manifest["schema_version"] == 1
+        type(manifest["schema_version"]) is int and (manifest["schema_version"] == 2
+                                                    or registry and manifest["schema_version"] == 1)
         and manifest["profile"] == "all-in-one"
         and manifest["platform"] == f"linux/{architecture}"
         and tag.startswith("v") and (DAILY_VERSION.fullmatch(tag[1:]) or TAGGED_VERSION.fullmatch(tag[1:]))

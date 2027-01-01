@@ -221,14 +221,16 @@ and `release-acceptance` artifacts contain the original distributed assets,
 the Personal Edition installers, manifests, archives, and verified receipts.
 Use the final acceptance for promotion and the versioned Release for downloads.
 
-For product version `0.8.1`, each native Linux job upgrades both v0.7.1 and
-v0.8.0 to the packaged candidate. Each path tests preflight refusals, recovery
-after migration failure, readiness timeout and installer interruption, and
-authenticated reads and writes after recovery, upgrade and recreation.
-The final job checks all four `personal-upgrades-<attempt>-<architecture>`
-receipts against the historical releases and candidate files. It records
-them under `personal_upgrades` in `candidate-acceptance.json`. Publication
-and retries recheck these receipts. See the
+For Personal Edition candidates based on `0.8.1` or `0.8.2`, including Daily
+and formal previews, both native Linux jobs migrate the published v0.8.1
+bundle to seekdb 1.4.1. They verify recovery after import failure and
+authenticated Trace reads and writes after forced termination and recreation.
+`personal-migration-<attempt>-<architecture>` holds the redacted database
+inventories, timings and Trace results. Final acceptance records both
+`personal-upgrades-<attempt>-<architecture>` receipts under `personal_upgrades`
+in `candidate-acceptance.json`. Publication and retries recheck both receipts.
+Older Daily attempts whose frozen `release-plan.json` lacks `personal_upgrade`
+can still recover rolling metadata without these receipts. See the
 [upgrade and recovery procedure](../../../deploy/all-in-one/README.md#upgrade-an-existing-personal-edition-instance).
 
 ## Review and promote the frozen candidate

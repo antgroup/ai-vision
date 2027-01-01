@@ -40,108 +40,125 @@ window limit and skew settings when recreating the container.
 
 ## Upgrade an existing Personal Edition instance
 
-The v0.8.1 installer targets healthy, installer-managed Docker instances with
-embedded seekdb on Linux amd64 and arm64. It can take v0.7.1 directly to v0.8.1
-or upgrade v0.8.0 to v0.8.1. Check the v0.8.1 Release for qualified paths before
-using this on a production instance. The v0.8.0 installer still requires a
-separate volume for a different release. An upgrade does not combine data from
-two installations.
+The source must be a healthy instance installed from the published v0.8.1
+bundle with `pylibseekdb 1.4.0.post2` on Linux amd64 or arm64, using its
+original `<name>-data` volume. The target must contain `1.4.1.post3`.
+Check release qualification before production use.
+Instances upgraded from v0.7.1 or v0.8.0 use `<name>-data-v0-8-1` and cannot
+chain this migration. Use the v0.8.1 installer to recreate those instances.
 
-Keep the old instance running for preflight. Record an existing Trace ID and
-the Web and OTLP ports. Allow a maintenance window for a full data copy,
-migrations and two service starts. Keep an independent backup for disk failure.
-Verify the new installer against the target Release's `SHA256SUMS`. Run it on
-the original host with the existing name (default `aiv-all-in-one`).
+Recreation requires the original image ID, even when two builds share a tag.
+For volumes without an image ID label, this installer recognizes only the
+published v0.8.1 images. Keep the original bundle and installer for older Daily builds.
+
+Keep the source running for preflight. Take an independent backup, record the
+Web and OTLP ports, and save the IDs, operations and statuses of a successful
+and a failed Trace. Allow downtime for a clean stop, copy, logical export and
+import, validation and two starts. Verify the target installer and bundle
+against their `SHA256SUMS` and use the existing instance name on the same host.
 
 ```sh
-python3 install-all-in-one.py --upgrade --tag v0.8.1 --name aiv-all-in-one
+python3 install-all-in-one.py --upgrade --from-dir "$candidate_dir" --name aiv-all-in-one
 ```
 
-For a verified offline bundle, replace `--tag v0.8.1` with
-`--from-dir /path/to/v0.8.1`. The installer checks both image identities,
-ownership, architecture, port bindings and available volume storage before
-stopping the service. Allow space for the full data size plus the larger of
-20% or 1 GiB, in addition to image and download storage. Do not start other
-containers on these volumes or prune Docker resources during the upgrade.
+Once v0.8.2 is published and qualified, use `--tag v0.8.2` in place of
+`--from-dir "$candidate_dir"`. The installer checks image identities, architecture, ownership,
+port bindings and free space before stopping the service. For a data volume
+of size D with S bytes in `seekdb/`, reserve at least
+`D + 2 × S + max(D / 5, 1 GiB)` free on the volume filesystem, in addition to
+image and download storage. After export it frees the work copy and checks
+again for the actual dump size plus S and the same margin.
 
-The installer stops writes and keeps the original `<name>-data` volume as a
-cold backup. It copies all of `/data`, including seekdb, the SigNoz metastore
-and `settings.json`, to `<name>-data-v0-8-1`. The new image runs migrations
-on that copy on an isolated network without published ports. After a health
-check and a clean shutdown, the installer checks that both original loopback
-ports are still free before switching the original name and ports to the new
-data. It carries over the installed telemetry options.
+Keep these Docker names free. Do not prune resources or attach other
+containers to the volumes during migration.
 
-**Never run an older installer with this instance name after upgrading.**
-It can recognize the original release label on `<name>-data` and start the cold
-backup when the active container is absent. Writes would then go to the old
-database. Use the v0.8.1 installer for recovery and recreation.
+- Containers use `<name>-upgrading`, `<name>-before-upgrade` and
+  `<name>-upgrade-{copy,export,import,check}`.
+- Volumes use `<name>-data-v0-8-2`, `<name>-upgrade-work` and
+  `<name>-upgrade-dump`. The isolated network is `<name>-upgrade-network`.
+
+The installer stops writers and schema changes, keeps the original volume
+and copies only non-seekdb data, including settings and the SigNoz metastore,
+to the target. Only the old image opens the seekdb working copy. It exports
+`aivision`, `signoz` and `agentlens` in one snapshot. The new image verifies
+the dump and requires an empty target directory before opening seekdb. It
+compares table and view definitions, ordered columns and row counts before
+starting application migrations. The temporary dump contains private data.
+The installer removes it after validation or during recovery.
+
+After an isolated health check and clean shutdown, the installer checks
+both ports again. Renaming the original container to `<name>-before-upgrade`
+commits cutover. The new container keeps the original ports and telemetry
+settings. On success, `$HOME/aiv-<name>-migration-*.json` (mode `0600`)
+records both engines, before and after inventories, volume names, the
+cutover time and elapsed milliseconds per phase.
 
 ### Recovery and cleanup
 
-Before cutover, a failed migration or health check triggers recovery of the
-original instance. Before removing the migration container, the installer
-tries to save `$HOME/aiv-<name>-upgrade-*.json` with permissions `0600` and
-prints the path. The report contains recognized startup events and error
-classes, health, out-of-memory status and the exit code (`null` if still
-running). It excludes raw log messages and SQL. If the file cannot be
-written, recovery continues.
+Before cutover, an export, import, validation or startup failure triggers
+automatic recovery. While `<name>-upgrading` exists, recovery removes owned
+helpers and unused temporary and target volumes before restarting the
+original. Private diagnostics in `$HOME/aiv-<name>-upgrade-*.json` (mode
+`0600`) include the phase, exit state and recognized errors. They exclude
+SQL, row values and raw logs. A diagnostics write failure does not prevent
+recovery.
 
-If another process took either port during migration, free the original ports
-before retrying recovery. After an interruption or a failed restart, wait for
-the previous installer to exit and run the same v0.8.1 installer locally.
+If interrupted, wait for the installer to exit, free any occupied original
+ports and run the **same target installer** locally.
 
 ```sh
 python3 install-all-in-one.py --recover-upgrade --name aiv-all-in-one
 ```
 
-While `<name>-upgrading` exists, recovery removes the upgrade helpers and
-checks that the unpublished volume belongs to this upgrade and is unused.
-It frees that space before restarting the original database. If the restart
-fails, keep the original `<name>-data` volume, resolve the startup error
-and run the recovery command again. Retry the upgrade after recovery.
-Once the source becomes `<name>-before-upgrade`, recovery only resumes the
-upgraded container. It may already have accepted new writes. If that fails,
-preserve both volumes, inspect `docker logs <name>` and resolve the startup
-error. Never restart the backup over the active instance.
+If the original fails to restart, preserve its volume, fix the startup
+error and repeat recovery. After cutover, recovery only resumes the new
+container. If it fails, preserve both volumes and inspect `docker logs <name>`.
+**Never restart the cold backup or use an older installer after cutover.**
+The backup lacks newer writes.
 
 Sign in with the original account. Check the Space, Agent settings, model
-pricing, diagnosis records and recorded Trace. Ingest and read a new Trace
-with the original credentials. For later same-version recreation, use the
-v0.8.1 installer without `--upgrade`, with the same name, ports and any custom
-telemetry options. It selects the upgraded volume. Repeat both Trace checks.
-Only after verification and your backup retention period, confirm the active
-`/data` mount is `<name>-data-v0-8-1` with `docker inspect <name>`. You may
-then remove the stopped `<name>-before-upgrade` container and its old
-`<name>-data` volume. Removing that volume permanently deletes the cold backup.
+pricing, diagnosis records and both Traces. Ingest and read a third Trace
+with the original SpaceKey. For same-version recreation, use the target
+installer without `--upgrade`, with the same name, ports and custom telemetry
+options. Confirm all three Traces and the active `/data` mount on
+`<name>-data-v0-8-2`. Only after verification and your backup retention
+period may you remove the stopped `<name>-before-upgrade` and the old
+`<name>-data` volume. This permanently deletes the cold backup.
 
 ### Reproduce the upgrade check
 
-The v0.8.1 release workflow runs this check on each native Linux architecture
-with both historical releases. For example, on Linux amd64 use a new receipt
-path and a complete v0.8.1 candidate directory.
+To rehearse while `VERSION` is still `0.8.1`, select the candidate branch in
+[Release images](../../.github/workflows/release-images.yml) with
+`release_preview=true` and `publish=false`. The preview shares the v0.8.1
+release tag but has a distinct image ID and build-specific Docker tag.
+Personal Edition Daily bundles for 0.8.1 and 0.8.2 also support offline rehearsal.
+Both native jobs retain the redacted report in `personal-migration-<attempt>-<architecture>`.
+
+To repeat on isolated native Linux amd64, set `candidate_dir` to the extracted
+`release-assets-<attempt>` directory from the same checkout. Use a new receipt
+path and retain the receipt and phase output. Keep private diagnostics local.
 
 ```sh
-python3 deploy/all-in-one/upgrade_smoke.py --source-tag v0.7.1 \
-  --target-dir "$candidate_dir" --architecture amd64 --receipt /tmp/upgrade-071-amd64.json
+python3 deploy/all-in-one/upgrade_smoke.py --source-tag v0.8.1 \
+  --target-dir "$candidate_dir" --architecture amd64 --receipt /tmp/upgrade-081-amd64.json
 ```
 
-Use `--source-dir` instead of `--source-tag` for trusted offline source assets.
-The check creates two disposable instances in sequence. On the first, it
-verifies that mismatched ownership, a shared volume and insufficient space
-block an upgrade without a restart.
-The space test measures a small tmpfs to avoid filling the host disk. The
-test injects a failing Django migration into the isolated container, forces a
-readiness timeout and interrupts the installer during a separate upgrade.
-After each recovery it checks the original container, settings, private
-diagnostics, saved records and authenticated reads and writes. It then upgrades
-and recreates the instance. On the second instance it interrupts the installer
-immediately before the cutover rename and verifies recovery of the original.
-It retries, interrupts immediately after the rename and verifies that recovery
-resumes the committed container. Both paths check non-default Agent settings,
-telemetry and retained Traces, and use the original SpaceKey to ingest and read
-a new Trace after recovery, upgrade and recreation. A successful run removes
-its resources. A failed run leaves its uniquely named resources for inspection.
+Use `--source-dir` instead of `--source-tag` for trusted offline assets.
+Before any Docker step, the source installer must refuse the target bundle.
+The first disposable instance tests preflight refusals, a failing Django
+migration, readiness timeout, interruption, a mid-import SQL error and a
+nonempty target. Each recovery checks the original container, settings,
+authenticated reads and a new write. A second instance tests interruption
+on both sides of the cutover rename. Both runs verify the retained backup,
+the original SpaceKey, the successful and failed Traces and a post-cutover
+write after `SIGKILL` and graceful recreation. Success removes the disposable
+Docker resources. Failures leave them for inspection.
+
+For a local engine check, set `AIV_SEEKDB_SOURCE_PYTHON` and
+`AIV_SEEKDB_TARGET_PYTHON` to Python interpreters with the respective pinned
+wheels and PyMySQL. Run `python3 -m unittest discover -s deploy/all-in-one -p test_seekdb_logical_migration_native.py -v`.
+The fixture checks rows in all three databases, a generated column, a view,
+Unicode collation and a 20 MiB JSON value.
 
 ## Prepare an offline candidate from a qualified release build
 
@@ -156,7 +173,7 @@ python3 deploy/all-in-one/build.py prepare-daily \
   --supervisor "$platform_supervisor" --db-owner "$platform_db_owner" --context "$context"
 
 python3 deploy/all-in-one/build.py build \
-  --context "$context" --tag "aiv-all-in-one:${product_version}-arm64" --archive "$image_archive"
+  --context "$context" --tag "aiv-all-in-one:${product_version}-${build_id}-arm64" --archive "$image_archive"
 
 python3 deploy/all-in-one/build.py package-daily \
   --daily-assets "$release_assets" --acceptance "$acceptance" --archive "$image_archive" \
@@ -165,7 +182,7 @@ python3 deploy/all-in-one/build.py package-daily \
 python3 /path/to/install-all-in-one.py --from-dir "$candidate_dir"
 ```
 
-Use a fresh candidate directory and local image tag. Retain the context and image build receipts alongside the architecture-specific archive, manifest, CLI, and checksums. The bundle retains the frozen release identity and CLI bytes. Qualify the embedded database separately from the distributed artifact smoke. Check startup, Agent onboarding, trace, native memory and diagnosis readback, shutdown, and same-volume recreation on each intended Linux architecture.
+Use a fresh candidate directory and the `product_version` and `build_id` from `release-manifest.json`. Retain the context and image build receipts alongside the architecture-specific archive, manifest, CLI, and checksums. The bundle retains the frozen release identity and CLI bytes. Qualify the embedded database separately from the distributed artifact smoke. Check startup, Agent onboarding, trace, native memory and diagnosis readback, shutdown, and same-volume recreation on each intended Linux architecture.
 
 ## Reproduce the audited 1108 native prototype
 

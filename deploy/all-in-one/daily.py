@@ -193,7 +193,7 @@ def package(directory, manifest, acceptance, image_archive, image_receipt, outpu
     archive_name = f"aiv-all-in-one-linux-{architecture}.tar.gz"
     product_version = manifest["product_version"]
     local_manifest = {
-        "schema_version": 1, "profile": "all-in-one-preview", "platform": image_receipt["platform"],
+        "schema_version": 2, "profile": "all-in-one-preview", "platform": image_receipt["platform"],
         "release_tag": f"all-in-one-preview-v{product_version}",
         # The offline Skills installer uses this compatibility field to bind the CLI version.
         "base_release": f"delivery-v{product_version}",

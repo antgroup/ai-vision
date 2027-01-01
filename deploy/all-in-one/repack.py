@@ -70,12 +70,12 @@ def repack(args):
         path = args.source / name
         require_hash(path, checksums.get(name))
         metadata = json.loads(path.read_text(encoding="utf-8"))
-        if (metadata["schema_version"] != 1 or metadata["profile"] != "all-in-one-preview"
+        if (metadata["schema_version"] not in (1, 2) or metadata["profile"] != "all-in-one-preview"
                 or metadata["platform"] != f"linux/{arch}"
                 or not PREVIEW_TAG.fullmatch(metadata["release_tag"])
                 or metadata["release_tag"] == args.release_tag):
             raise ValueError(f"{name} must describe a different preview for linux/{arch}")
-        if manifests and any(metadata[key] != manifests[0][3][key] for key in ("release_tag", "base_release")):
+        if manifests and any(metadata[key] != manifests[0][3][key] for key in ("schema_version", "release_tag", "base_release")):
             raise ValueError("both manifests must describe the same source and base releases")
         manifests.append((arch, name, cli_arch, metadata))
 

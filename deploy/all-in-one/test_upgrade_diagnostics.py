@@ -23,15 +23,16 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
         self.directory = stack.enter_context(patch.object(Path, "home", return_value=self.home))
         self.helper = {
             "Id": "stage",
-            "Config": {"Labels": aio.upgrade_labels("personal", "original"), "Env": ["PASSWORD=private"]},
+            "Config": {"Labels": aio.upgrade_labels("personal", "original", aio.UPGRADE_TARGET),
+                       "Env": ["PASSWORD=private"]},
             "State": {"Status": "exited", "ExitCode": 1, "OOMKilled": False, "Error": "private",
                       "Health": {"Status": "unhealthy", "Log": [{"Output": "private"}]}},
         }
-        containers = {
+        self.containers = {
             "personal-upgrading": {"Id": "original", "State": {"Running": False}},
             "personal-upgrade-check": self.helper,
         }
-        stack.enter_context(patch.object(aio, "container_info", side_effect=containers.get))
+        stack.enter_context(patch.object(aio, "container_info", side_effect=self.containers.get))
         stack.enter_context(patch.object(aio, "check_source"))
         stack.enter_context(patch.object(aio, "require_exclusive_volume"))
         self.logs = stack.enter_context(patch.object(subprocess, "run"))
@@ -70,6 +71,7 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
         self.docker.side_effect = docker
         self.recover()
         self.assertEqual(captured, [{
+            "phase": "check",
             "state": "exited", "exit_code": 1, "health": "unhealthy", "oom_killed": False,
             "events": ["seekdb and application schemas ready", "Running migrations", "Applying core",
                        "OperationalError", "RuntimeError", "Django exited"],
@@ -77,12 +79,32 @@ class UpgradeDiagnosticsTests(unittest.TestCase):
         self.assertEqual(self.logs.call_args.kwargs["stderr"], subprocess.STDOUT)
         self.assertEqual(self.logs.call_args.kwargs["stdout"], subprocess.PIPE)
 
+    def test_import_failure_records_only_safe_fields(self):
+        self.containers["personal-upgrade-import"] = self.containers.pop("personal-upgrade-check")
+        self.helper["State"]["ExitCode"] = 4
+        self.logs.return_value.stdout += json.dumps({
+            "phase": "import", "error": "ProgrammingError", "statement_index": 12, "errno": 1064,
+            "sql": "INSERT INTO users VALUES ('private')",
+        }) + "\n"
+        self.recover()
+        report = self.report()
+        self.assertEqual(report["phase"], "import")
+        self.assertEqual(report["exit_code"], 4)
+        self.assertEqual(report["error"], "ProgrammingError")
+        self.assertEqual(report["statement_index"], 12)
+        self.assertNotRegex(json.dumps(report), "private|SELECT|INSERT|AIV501_TEST_MIGRATION_ABORT")
+
+    def test_migration_report_is_private(self):
+        report = {"schema_match": True}
+        aio.write_migration_report("personal", report)
+        path, = self.home.glob("aiv-personal-migration-*.json")
+        self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+        self.assertEqual(json.loads(path.read_text()), report)
+
     def test_running_timeout_has_no_exit_code_or_stale_log_advice(self):
         self.helper["State"].update(Status="running", ExitCode=0)
-        with patch.object(aio, "upgrade_origin", return_value="original"), \
-                patch.object(aio, "launch", return_value="stage"), \
-                self.assertRaisesRegex(ValueError, "during migration") as error:
-            aio.migrate_copy("personal", "original", "image", "linux/arm64", (), 0)
+        with self.assertRaisesRegex(ValueError, "during migration") as error:
+            aio.wait_healthy("stage", "personal-upgrade-check", 0, temporary=True)
         self.assertNotIn("docker logs", str(error.exception))
         self.recover()
         self.assertIsNone(self.report()["exit_code"])
