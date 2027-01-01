@@ -707,6 +707,9 @@ def test_model_filters_match_exact_ids_and_include_null_in_the_union():
             def query(self, sql, *, parameters=None):
                 return [dict(row) for row in db.execute(sql, parameters or {})]
 
+            def query_batches(self, sql, *, batch_size, parameters=None):
+                yield self.query(sql, parameters=parameters)
+
         store.reader = Reader()
         for model, expected in [
             ("gpt-4.1", {"dotted"}),
@@ -816,12 +819,25 @@ def test_query_record_list_sorts_mixed_timezone_target_created_at_values():
 
 class _ListReader:
     def __init__(self, rows):
-        self.rows = rows
+        # Every stored span has a primary key.
+        self.rows = [
+            {"space_id": "", "trace_id": f"trace-{i}", "span_id": f"span-{i}", **row}
+            for i, row in enumerate(rows)
+        ]
         self.sql = ""
+        self.statements = []
 
-    def query(self, sql: str, biz_domain: str = "", db: str = ""):
+    def query(self, sql: str, *, parameters=None):
         self.sql = sql
+        self.statements.append(sql)
         return self.rows
+
+    def query_batches(self, sql: str, *, batch_size, parameters=None):
+        # The SQL orders the versions of each record from newest to oldest.
+        yield sorted(
+            self.query(sql, parameters=parameters),
+            key=lambda row: (row["attributes.uuid"], -row["attributes.attempt"]),
+        )
 
 
 class _MissingExpVerIdReader(_ListReader):
@@ -829,7 +845,7 @@ class _MissingExpVerIdReader(_ListReader):
         super().__init__(rows)
         self.calls = 0
 
-    def query(self, sql: str, biz_domain: str = "", db: str = ""):
+    def query(self, sql: str, *, parameters=None):
         self.calls += 1
         self.sql = sql
         if "attributes.exp_ver_id" in sql:
@@ -854,14 +870,17 @@ class _MissingModelReader(_ListReader):
 
 
 def test_query_record_list_treats_missing_model_column_as_empty_without_filter():
-    reader = _MissingModelReader([])
-    store = DiagnosisRecordStore(reader, InMemoryAntcollectorClient(), table="agentlens_trace")
+    store = _make_store()
+    store.write_record(_make(uuid="legacy"))
+    rows = store.reader.query("SELECT * FROM agentlens_trace WHERE name = 'diagnosis_record'")
+    rows[0].pop("attributes.model")
+    reader = _MissingModelReader(rows)
+    store.reader = reader
 
     items, total = store.query_record_list(job_uuid="j-1")
 
-    assert items == []
-    assert total == 0
-    assert reader.calls == 2
+    assert [(item.uuid, item.model) for item in items] == [("legacy", "")]
+    assert total == 1
     assert "attributes.model" not in reader.sql
     assert "attributes.owner_id" in reader.sql
     assert "attributes.exp_ver_id" in reader.sql
@@ -929,7 +948,7 @@ def test_query_record_list_treats_missing_experiment_column_as_empty_without_fil
 
     assert total == 1
     assert items[0].exp_ver_id == ""
-    assert reader.calls == 2
+    assert "attributes.exp_ver_id" not in reader.sql
 
 
 def test_query_record_list_returns_empty_when_filtered_experiment_column_is_missing():
@@ -1021,10 +1040,12 @@ def test_query_record_list_keeps_promoted_fields_when_definition_body_is_invalid
     assert [item.uuid for item in items] == ["r-older-attempt"]
     assert items[0].summary == "winning attempt"
     assert items[0].diagnosed_at == datetime(2026, 7, 19, 10, 0)
-    assert "record.body" in reader.sql
-    assert "attributes.review_status" in reader.sql
-    assert "`attributes.verdict` IN ('bad')" in reader.sql
-    assert "LIMIT 50000" in reader.sql
+    scan, page = reader.statements
+    assert "`attributes.verdict` IN ('bad')" in scan
+    # Only the page loads record bodies. The scan covers every retained version.
+    assert "record.body" not in scan
+    assert "record.body" in page
+    assert "attributes.review_status" in page
 
 
 def test_query_record_list_filters_verdict_before_attempt_dedup():

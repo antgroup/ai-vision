@@ -1,6 +1,7 @@
 from collections import defaultdict
 from datetime import datetime
 from typing import Any, Protocol
+from uuid import uuid4
 
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
 from opentelemetry.sdk.resources import Resource
@@ -49,6 +50,9 @@ class InMemoryAntcollectorClient:
         ended_at = end_time or datetime.now()
         row = {f"attributes.{key}": value for key, value in attributes.items()}
         row["name"] = name
+        row["space_id"] = str(attributes.get("space_id") or "")
+        row["trace_id"] = uuid4().hex
+        row["span_id"] = uuid4().hex[:16]
         row["period"] = started_at.isoformat()
         row["start_time_unix_nano"] = started_at.isoformat()
         row["end_time_unix_nano"] = ended_at.isoformat()

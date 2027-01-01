@@ -12,7 +12,9 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+import re
+from collections.abc import Callable, Iterator, Mapping
+from contextlib import contextmanager
 from datetime import date
 from typing import Any
 
@@ -114,7 +116,8 @@ class SignozObClient:
         engine: Engine | None = None,
     ) -> None:
         self._log = get_logger("signoz.ob")
-        connect_args = {"read_timeout": int(max(1.0, timeout_sec))} if engine is None else None
+        self._timeout_sec = max(1.0, timeout_sec)
+        connect_args = {"read_timeout": int(self._timeout_sec)} if engine is None else None
         self._engine = engine or make_engine(
             url,
             sql_log_enabled=sql_log_enabled,
@@ -144,6 +147,29 @@ class SignozObClient:
             preserve_attribute_types=preserve_attribute_types,
         )
 
+    def query_batches(
+        self,
+        sql: str,
+        *,
+        batch_size: int,
+        log_sql: bool = True,
+        parameters: dict[str, Any] | None = None,
+    ) -> Iterator[list[dict[str, Any]]]:
+        """Read one statement through an unbuffered cursor, ``batch_size`` rows at a time.
+
+        All rows come from the statement's own snapshot. The connection stays checked out
+        until the iterator is exhausted or closed. A long read may use the whole configured
+        timeout; the OceanBase session default would stop it after 10 seconds.
+        """
+        hint = f"/*+ QUERY_TIMEOUT({int(self._timeout_sec * 1_000_000)}) */"
+        sql = re.sub(r"^SELECT\b", f"SELECT {hint}", sql)
+        with self._query_errors(sql if log_sql else None), self._engine.connect() as conn:
+            result = conn.execution_options(stream_results=True, max_row_buffer=batch_size).execute(
+                text(sql), parameters or {}
+            )
+            for rows in result.mappings().partitions(batch_size):
+                yield [flatten_signoz_row(row) for row in rows]
+
     def query_select(
         self,
         statement: Select[Any],
@@ -164,11 +190,20 @@ class SignozObClient:
         visible_sql: str | None,
         preserve_attribute_types: tuple[str, ...],
     ) -> list[dict[str, Any]]:
+        with self._query_errors(visible_sql), self._engine.connect() as conn:
+            rows = execute(conn).mappings().all()
+        return [
+            flatten_signoz_row(row, preserve_attribute_types=preserve_attribute_types)
+            for row in rows
+        ]
+
+    @contextmanager
+    def _query_errors(self, visible_sql: str | None) -> Iterator[None]:
+        """Log one statement and translate its driver errors."""
         logged_sql = visible_sql if visible_sql is not None else "<redacted>"
         self._log.info("signoz.query", sql=logged_sql)
         try:
-            with self._engine.connect() as conn:
-                rows = execute(conn).mappings().all()
+            yield
         except DBAPIError as exc:
             message = str(exc.orig) if exc.orig is not None else str(exc)
             self._log.warning(
@@ -179,10 +214,6 @@ class SignozObClient:
             raise SignozQueryError(message) from exc
         except SQLAlchemyError as exc:
             raise SignozQueryError(str(exc)) from exc
-        return [
-            flatten_signoz_row(row, preserve_attribute_types=preserve_attribute_types)
-            for row in rows
-        ]
 
     def close(self) -> None:
         self._engine.dispose()
