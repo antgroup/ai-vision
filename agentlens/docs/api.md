@@ -1025,7 +1025,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > - `status=succeeded` → 停止轮询并刷新 `/diagnosis-stats`；
 > - `status=failed` → 显示失败(`msg` 有错误信息)。
 >
-> 不提供细粒度进度(无进度条)；GT 毫秒级完成,自定义 LLM 分钟级,轮询 `status` 即可。`stats` 字段契约见 §5。
+> 运行期间可读取可选的 `progress` 展示实时进度，见 §5 [Live progress](#live-progress)。`stats` 字段契约见 §5。
 
 ---
 
@@ -1074,6 +1074,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
       "attempt": 0,
       "msg": "",
       "stats": null,
+      "progress": null,
       "gmt_create": "2026-06-07T10:00:00+08:00",
       "gmt_modified": "2026-06-07T10:00:00+08:00"
     }
@@ -1116,7 +1117,51 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > `name=task_stats` 的终态快照。DiagnosisRecord 使用 `name=diagnosis_record`，只用于 BadCase
 > 列表和详情。
 > 看板接受 `source + diagnosers` 及可选顶层 `selector`；其他结构不参与聚合。
-> （不提供 `progress` 评判进度字段——前端不做进度条,轮询 `status` 即可。）
+> 运行期间的进度在 `progress` 中返回，不写入 `stats`，也不参与统计与评分。
+
+#### Live progress
+
+`progress` describes the attempt that is running now. It is `null` in every other status, for a
+snapshot of another attempt, before the first write, for Workers that do not report it, and once the
+source data was deleted. Poll `GET /api/v1/task/{uuid}` to follow it; the same call works after a
+disconnect and on any instance. Workers write at most once every two seconds.
+
+```json
+{
+  "attempt": 2,
+  "sequence": 31,
+  "updated_at": "2026-06-07T10:01:02+08:00",
+  "age_ms": 640,
+  "stale_after_ms": 15000,
+  "stage": "evaluation",
+  "stage_ms": 25000,
+  "elapsed_ms": 62000,
+  "samples": {"completed": 40, "total": 100},
+  "checks": {"completed": 122, "skipped": 0, "total": 300},
+  "throughput": {"window_ms": 30000, "samples_per_minute": 10.0, "checks_per_minute": 31.0},
+  "stages": [{"stage": "trace_loading", "wall_ms": 4000}, {"stage": "evaluation", "wall_ms": 57000}],
+  "cumulative_check_ms": 96000,
+  "evaluators": [
+    {"uuid": "dg-xxxx", "name": "Policy compliance", "mode": "llm", "completed": 40,
+     "skipped": 0, "work_ms": 54000, "current_call_ms": 25000}
+  ],
+  "evaluator_count": 3,
+  "slowest": {"stage": "evaluation", "evaluator_uuid": "dg-xxxx", "spent_ms": 27000}
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `attempt`, `sequence` | Attempt number, and a counter that grows with every snapshot of that attempt. Ignore a response with a lower attempt, or with a lower sequence in the same attempt |
+| `updated_at`, `age_ms`, `stale_after_ms` | Time of the snapshot, its age when the service answered, and the age from which it is stale |
+| `stage`, `stage_ms` | Current stage and the time since it was entered: `preparing`, `trace_query` (find Traces), `selection`, `pre_evaluation`, `trace_loading` (read Trace content), `evaluation`, `saving` |
+| `samples` | Traces with every check finished, and Traces selected. `total` is `null` until the selection is complete |
+| `checks` | Finished (Trace, Diagnoser) pairs including skipped ones, and the planned number. 100 Traces with three Diagnosers plan 300 checks. A Diagnoser with several metrics is still one check, unlike the per-metric counters in `stats` |
+| `throughput` | Rates over the last 30 seconds, or since the start if that is shorter |
+| `elapsed_ms`, `stages` | Wall-clock time of the attempt, and its share per stage. Stages do not overlap |
+| `cumulative_check_ms`, `evaluators[].work_ms` | Time spent in executor calls, including calls in flight and excluding the wait for a thread. Evaluators run in parallel, so the sum can exceed `elapsed_ms` |
+| `evaluators` | Up to 20 evaluators, those with the most time. `current_call_ms` is the age of the call in flight, or `null` |
+| `slowest` | The stage that took at least half of the throughput window. `evaluator_uuid` is set only if one evaluator accounts for it. `null` if nothing stands out, and during the first two seconds |
 
 ### GET /api/v1/task/{uuid}
 

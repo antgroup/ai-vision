@@ -3,6 +3,7 @@
  *
  * 通过 spaceId + taskUuid 拉取详情 (useQuery)
  * 含：所属 Job / 状态 / 触发时间 / 开始 / 结束 / 耗时 / Worker / Attempt
+ * 未结束时每 2 秒轮询并展示当前 attempt 的实时进度；结束后只展示最终统计
  * 底部：取消按钮（pending/dispatched 状态可点）+ 关闭
  */
 
@@ -42,6 +43,15 @@ import { useSpace } from "@/contexts/SpaceContext"
 
 import { cancelTask, deleteTask, getTask } from "../diagnoseApi"
 import { JudgeRequestSummaryView } from "../JudgeRequestSummaryView"
+import { TaskLiveProgress } from "./TaskLiveProgress"
+import {
+  isTransientTaskError,
+  isUnfinishedTask,
+  latestTask,
+  taskRetryDelay,
+  TASK_POLL_MS,
+  type ObservedTask,
+} from "./taskPolling"
 import { TaskStatsContent } from "./TaskOutcomeContent"
 
 interface TaskDetailDialogProps {
@@ -71,11 +81,24 @@ export function TaskDetailDialog({
 
   const taskQuery = useQuery({
     queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid, taskReadId],
-    queryFn: ({ signal }) => getTask(spaceId, taskUuid!, signal),
+    queryFn: async ({ signal }): Promise<ObservedTask> => ({
+      task: await getTask(spaceId, taskUuid!, signal),
+      receivedAt: Date.now(),
+    }),
     enabled: !!taskUuid && !!user?.user_uuid,
     gcTime: 0,
     staleTime: 0,
-    retry: false,
+    // Retries keep the last received task on screen until a read succeeds.
+    retry: (_count, error) => isTransientTaskError(error),
+    retryDelay: taskRetryDelay,
+    structuralSharing: (previous, next) =>
+      latestTask(previous as ObservedTask | undefined, next as ObservedTask),
+    refetchInterval: ({ state }) =>
+      state.status !== "error" &&
+      state.fetchFailureCount === 0 &&
+      isUnfinishedTask(state.data?.task.status)
+        ? TASK_POLL_MS
+        : false,
   })
 
   const cancelMutation = useMutation({
@@ -101,7 +124,11 @@ export function TaskDetailDialog({
     onError: (e: Error) => toast.error(e.message),
   })
 
-  const task = taskQuery.isError ? undefined : taskQuery.data
+  const observed = taskQuery.isError ? undefined : taskQuery.data
+  const task = observed?.task
+  const reconnecting = !taskQuery.isError && taskQuery.failureCount > 0
+  // Polling must not hide the parts that wait for a revalidated finished task.
+  const isRevalidating = taskQuery.isFetching && !isUnfinishedTask(task?.status)
   const scope =
     currentSpace?.id === spaceId &&
     job &&
@@ -157,7 +184,11 @@ export function TaskDetailDialog({
           {taskQuery.isLoading ? (
             <div className="flex items-center gap-2 py-6 text-sm text-muted-foreground">
               <Loader2 className="size-4 animate-spin" />
-              {t("common.loading")}
+              {t(
+                reconnecting
+                  ? "diagnose.job.task.progress.retrying"
+                  : "common.loading"
+              )}
             </div>
           ) : taskQuery.error || !task ? (
             <div className="rounded border border-dashed p-4 text-center text-xs text-muted-foreground">
@@ -177,7 +208,7 @@ export function TaskDetailDialog({
                 <Badge variant="outline" className="text-xs">
                   {t(`diagnose.job.taskStatus.${task.status}`)}
                 </Badge>
-                {!taskQuery.isFetching && task.source_data_deleted ? (
+                {!isRevalidating && task.source_data_deleted ? (
                   <span role="status" className="ml-2 text-muted-foreground">
                     {t("diagnose.overview.sourceDataDeleted")}
                   </span>
@@ -228,7 +259,7 @@ export function TaskDetailDialog({
               </dt>
               <dd>{task.attempt}</dd>
 
-              {!taskQuery.isFetching &&
+              {!isRevalidating &&
               !task.source_data_deleted &&
               task.status === "failed" &&
               task.msg ? (
@@ -240,7 +271,20 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {scope && !taskQuery.isFetching && !task.source_data_deleted ? (
+              {isUnfinishedTask(task.status) && !task.source_data_deleted ? (
+                <dd className="col-span-full mt-2 min-w-0">
+                  <TaskLiveProgress
+                    observed={observed!}
+                    reconnecting={reconnecting}
+                  />
+                </dd>
+              ) : reconnecting ? (
+                <dd role="status" className="col-span-full">
+                  {t("diagnose.job.task.progress.retrying")}
+                </dd>
+              ) : null}
+
+              {scope && !isRevalidating && !task.source_data_deleted ? (
                 <>
                   <dt className="text-muted-foreground">{t("nav.trace")}</dt>
                   <dd>
@@ -249,7 +293,7 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {!taskQuery.isFetching &&
+              {!isRevalidating &&
               !task.source_data_deleted &&
               (task.stats ||
                 task.status === "succeeded" ||

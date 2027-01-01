@@ -63,6 +63,7 @@ Task 汇总和阶段完成事件使用 `INFO`，执行失败、写入失败和�
 | `runner.diagnosis_failed` | `task_uuid`, `target_id`, `diagnoser_uuid`, `diagnoser_name`, `failure_code`, `reason`, `llm_latency_ms?` | `WARNING`；单条最终诊断为 FAILED。只记录运行原因和可选 LLM 耗时，不记录 query、历史或模型原始输出 |
 | `runner.bad_verdict` | `task_uuid`, `diagnoser_name`, `target_id`, `summary` | `DEBUG`；单条 BadCase 判定 |
 | `runner.record_written` | `task_uuid`, `record_uuid`, `target_id`, `verdict` | `DEBUG`；单条 DiagnosisRecord 已进入写入路径 |
+| `runner.progress_unavailable` | `task_uuid`, `attempt`, `error_type` | `WARNING`；实时进度首次写入失败，之后退避重试；不影响评估结果 |
 | `runner.stale_attempt_discard` | `task_uuid`, `attempt` | 终态 CAS 未通过；保留已写 DiagnosisRecord，丢弃内存 Stats 且不上报 TaskStats |
 | `runner.task_stats_skipped` | `task_uuid`, `status`, `reason` | Task 在查询窗口解析前结束，缺少业务时间，因此不写 SigNoz TaskStats |
 | `runner.success` | `task_uuid`, `saved_records` | Task 成功结束；数量表示已选择并异步入队的诊断明细，SigNoz 记录 `total_batches` |

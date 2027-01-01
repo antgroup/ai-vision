@@ -8,14 +8,32 @@ from agentlens.domain.enums import TaskStatus
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.judge_usage import judge_request_summary
 from agentlens.domain.task import Task
+from agentlens.domain.task_progress import TaskProgress
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.service.execution_snapshot import snapshot_definitions
 from agentlens.web.deps import get_task_table
 from agentlens.web.schemas.common import ListResponse
-from agentlens.web.schemas.task import TaskOut
+from agentlens.web.schemas.task import TaskOut, TaskProgressOut
 
 router = APIRouter(prefix="/api/v1", tags=["task"])
 TasksDep = Annotated[TaskTable, Depends(get_task_table)]
+
+
+def _progress(t: Task) -> TaskProgressOut | None:
+    """Expose only progress written by the attempt that is running now."""
+    stored = getattr(t, "live_progress", None)
+    if t.status != TaskStatus.RUNNING or not isinstance(stored, dict):
+        return None
+    if stored.get("attempt") != t.attempt:
+        return None
+    try:
+        progress = TaskProgress.model_validate(stored)
+        age = datetime.now() - progress.updated_at
+        return TaskProgressOut(
+            **progress.model_dump(), age_ms=max(0, round(age.total_seconds() * 1000))
+        )
+    except (TypeError, ValueError):
+        return None
 
 
 def _out(t: Task) -> TaskOut:
@@ -57,6 +75,7 @@ def _out(t: Task) -> TaskOut:
         attempt=t.attempt,
         msg=t.msg,
         stats=stats,
+        progress=None if snapshot.get("source_data_deleted") else _progress(t),
         source_data_deleted=bool(snapshot.get("source_data_deleted")),
         definition_source=definition_source,
         diagnoser_definitions=definitions,

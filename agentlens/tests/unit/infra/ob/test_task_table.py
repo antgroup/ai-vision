@@ -1,6 +1,7 @@
 from datetime import UTC, datetime, timedelta
 
 import pytest
+from sqlalchemy import text
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
@@ -602,3 +603,43 @@ def test_snapshot_reads_current_configuration_after_repeatable_read_view(
         assert held_model.model_name == "current-model"
     assert connections.get_in_space_for_update(target_uuid, "other-space") is None
     assert "private-test-key" not in json.dumps(snapshot)
+
+
+def test_live_progress_is_fenced_and_keeps_the_modification_time(engine, session):
+    from agentlens.infra.ob.engine import make_session_factory
+
+    table = TaskTable(session)
+    task = _make()
+    table.insert(task)
+    table.cas_dispatch(task.uuid, "w1")
+    table.cas_start_running(task.uuid, "w1")
+    session.execute(
+        text("UPDATE agentlens_task SET gmt_modified='2026-01-02 03:04:05' WHERE uuid=:uuid"),
+        {"uuid": task.uuid},
+    )
+    session.commit()
+    publishers = make_session_factory(engine)
+
+    def save(worker, attempt):
+        with publishers() as publisher:
+            return TaskTable(publisher).save_live_progress(
+                task.uuid, worker, attempt, {"attempt": attempt}
+            )
+
+    assert not save("w2", 1)
+    assert not save("w1", 2)
+    # The row is unlocked again even while the publisher keeps its session.
+    with publishers() as publisher:
+        assert TaskTable(publisher).save_live_progress(task.uuid, "w1", 1, {"attempt": 1})
+        assert session.scalar(
+            text("SELECT uuid FROM agentlens_task WHERE uuid=:uuid FOR UPDATE NOWAIT"),
+            {"uuid": task.uuid},
+        )
+        session.rollback()
+    stored = table.get_by_uuid(task.uuid)
+    assert stored.live_progress == {"attempt": 1}
+    assert stored.gmt_modified == datetime(2026, 1, 2, 3, 4, 5)
+    session.rollback()
+    assert table.mark_succeeded(task.uuid, worker="w1", attempt=1)
+    assert not save("w1", 1)
+    assert table.get_by_uuid(task.uuid).live_progress is None
