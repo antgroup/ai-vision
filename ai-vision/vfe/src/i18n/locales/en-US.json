@@ -3352,6 +3352,15 @@
         "p50Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P50 for each MCP server, then show the maximum. The name below identifies that server; this is not a pooled percentile. Check the page warning if the scan is incomplete.",
         "p95Help": "Uses counted calls in the selected time range and Agent filter, including successes and failures. Calculate P95 for each MCP server, then show the maximum. The name below identifies that server; this is not a pooled percentile. Check the page warning if the scan is incomplete."
       },
+      "failedCalls": {
+        "title": "Failed calls by server",
+        "share_one": "Share of {{count}} known failure",
+        "share_other": "Share of {{count}} known failures",
+        "other": "Other",
+        "missing": "Some servers did not report how many calls failed, so failed-call shares may be incomplete.",
+        "unknown_one": "{{count}} call did not report a status and is counted as neither failed nor successful.",
+        "unknown_other": "{{count}} calls did not report a status and are counted as neither failed nor successful."
+      },
       "serverList": "MCP servers",
       "healthFilter": "Filter by status",
       "searchPlaceholder": "Search servers",

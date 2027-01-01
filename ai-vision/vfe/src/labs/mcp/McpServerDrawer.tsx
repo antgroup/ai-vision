@@ -723,7 +723,8 @@ function ToolTable({
                             {tool.lastError ||
                               t("labs.mcp.topic.noErrorMessage")}
                           </p>
-                          {tool.lastErrorCall ? (
+                          {tool.lastErrorCall &&
+                          hasSpanReference(tool.lastErrorCall) ? (
                             <Link
                               className={CALL_LINK_CLASS}
                               to={mcpTraceHref(
@@ -820,6 +821,11 @@ function ToolTable({
       ) : null}
     </div>
   )
+}
+
+/** The API reports missing IDs as empty strings; there is no call to open. */
+function hasSpanReference(call: McpCallRef) {
+  return Boolean(call.traceId && call.spanId)
 }
 
 function mcpTraceHref(
@@ -1035,9 +1041,13 @@ function RecentCalls({
       ) : null}
       {visible.length ? (
         <ul className="divide-y rounded-lg border border-[var(--color-border)]">
-          {visible.map((call) => (
+          {visible.map((call, index) => (
             <li
-              key={`${call.traceId}-${call.spanId}`}
+              key={
+                hasSpanReference(call)
+                  ? `${call.traceId}-${call.spanId}`
+                  : `unreferenced-${index}`
+              }
               className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-3 py-2 sm:flex sm:items-center"
             >
               <span
@@ -1090,7 +1100,8 @@ function RecentCalls({
                 <span className="shrink-0 text-xs tabular-nums">
                   {formatMcpDuration(call.durationMs, t)}
                 </span>
-                {onSelectSpan && call.traceId === currentTraceId ? (
+                {!hasSpanReference(call) ? null : onSelectSpan &&
+                  call.traceId === currentTraceId ? (
                   <button
                     type="button"
                     className={CALL_LINK_CLASS}

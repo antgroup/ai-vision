@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom"
 import { createInstance } from "i18next"
 import { act, createElement, type ComponentType, type ReactNode } from "react"
 import ts from "typescript"
+import { rankFailedCalls } from "../src/labs/mcp/mcpFailedCalls.ts"
 
 const require = createRequire(import.meta.url)
 
@@ -710,6 +711,282 @@ function button(document: Document, text: string) {
     ) ?? null
   )
 }
+
+type FailedCallRow = [serverId: string, calls: number, errors?: number]
+
+function failedCallObservations(
+  rows: FailedCallRow[],
+  overview: Record<string, unknown> = {}
+) {
+  return {
+    overview: {
+      ...observation.overview,
+      serverCount: rows.length,
+      calls: rows.reduce((total, [, calls]) => total + calls, 0),
+      measuredCalls: 0,
+      p50Ms: null,
+      ...overview,
+    },
+    servers: rows.map(([serverId, calls, errors]) => ({
+      serverId,
+      sourceAgents: ["ClaudeCode"],
+      stats: {
+        calls,
+        errors,
+        errorRate: errors === undefined ? null : errors / calls,
+        measuredCalls: 0,
+        p50Ms: null,
+        p95Ms: null,
+      },
+      tools: [],
+      recentCalls: [],
+    })),
+  } as unknown as Parameters<typeof rankFailedCalls>[0]
+}
+
+const failedCallRows: FailedCallRow[] = [
+  ["C", 200, 0],
+  ["B", 2, 2],
+  ["A", 100, 8],
+]
+
+test("failed calls rank by reported count rather than rate and group servers after the third", () => {
+  assert.deepEqual(rankFailedCalls(failedCallObservations(failedCallRows)), {
+    top: [
+      { serverId: "A", errors: 8 },
+      { serverId: "B", errors: 2 },
+    ],
+    other: 0,
+    total: 10,
+    missingCounts: false,
+  })
+  const grouped = rankFailedCalls(
+    failedCallObservations([...failedCallRows, ["E", 20, 1], ["D", 50, 5]])
+  )
+  assert.deepEqual(
+    grouped.top.map(({ serverId }) => serverId),
+    ["A", "D", "B"]
+  )
+  assert.equal(grouped.other, 1)
+  assert.equal(grouped.total, 16)
+
+  const tied = rankFailedCalls(
+    failedCallObservations([
+      ["d", 9, 3],
+      ["b", 3, 3],
+      ["a", 5, 3],
+      ["c", 4, 3],
+      ["e", 4, 4],
+    ])
+  )
+  assert.deepEqual(
+    tied.top.map(({ serverId }) => serverId),
+    ["e", "a", "b"]
+  )
+  assert.equal(tied.other, 6)
+})
+
+test("failed calls without a server count stay out of Other and are reported as missing", () => {
+  const result = rankFailedCalls(
+    failedCallObservations(
+      [
+        ["A", 100, 8],
+        ["old", 4],
+      ],
+      { errors: 10 }
+    )
+  )
+  assert.deepEqual(result.top, [{ serverId: "A", errors: 8 }])
+  assert.equal(result.other, 0)
+  assert.equal(result.total, 10)
+  assert.equal(result.missingCounts, true)
+})
+
+test("MCP failed-call ranking follows the time window and discloses incomplete evidence", async () => {
+  const path = "/labs/mcp?agent=ClaudeCode&spaceId=space-a"
+  const ui = await fixture(`${path}&range=24h`, false, 1, "real", "en-US")
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  let data: unknown = failedCallObservations([
+    ...failedCallRows,
+    ["D", 50, 5],
+    ["E", 20, 1],
+  ])
+  ui.setResponder(async (url) => (url.includes("/observations?") ? data : []))
+  const rows = () =>
+    [...ui.document.querySelectorAll("table tr")]
+      .slice(1)
+      .map((row) => [...row.children].map((cell) => cell.textContent).join("|"))
+  const notes = () =>
+    [...ui.document.querySelectorAll('[role="status"] p')].map(
+      (note) => note.textContent
+    )
+  try {
+    await ui.render(createElement(McpPage))
+    assert.deepEqual(rows(), [
+      "A||8/16|50%",
+      "D||5/16|31.25%",
+      "B||2/16|12.5%",
+      "Other||1/16|6.25%",
+    ])
+    assert.deepEqual(notes(), [])
+
+    data = failedCallObservations(failedCallRows)
+    await ui.navigate(`${path}&range=3h`)
+    assert.deepEqual(rows(), ["A||8/10|80%", "B||2/10|20%"])
+
+    data = failedCallObservations(
+      [
+        ["A", 100, 8],
+        ["old", 4],
+      ],
+      { errorRate: null, unknownStatusCalls: 5, truncated: true }
+    )
+    await ui.navigate(`${path}&range=1h`)
+    assert.deepEqual(rows(), ["A||8/8|100%"])
+    assert.equal(notes().length, 3)
+    assert.match(notes()[0]!, /scan hit the span limit/)
+    assert.match(notes()[1]!, /did not report how many calls failed/)
+    assert.match(notes()[2]!, /^5 calls .* neither failed nor successful/)
+
+    data = failedCallObservations([["C", 200, 0]], {
+      errors: 0,
+      errorRate: null,
+      unknownStatusCalls: 1,
+    })
+    await ui.navigate(`${path}&range=6h`)
+    assert.deepEqual(rows(), [])
+    assert.equal(notes().length, 1)
+    assert.match(notes()[0]!, /^1 call .* neither failed nor successful/)
+
+    data = failedCallObservations([["C", 200, 0]], { errors: 0 })
+    await ui.navigate(`${path}&range=12h`)
+    assert.deepEqual(rows(), [])
+    assert.deepEqual(notes(), [])
+    assert.doesNotMatch(ui.document.body.textContent!, /NaN|Infinity/)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP failed-call rows stay distinct from Other when a refresh changes the servers", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h"
+  )
+  const { McpOverview } = ui.load<
+    typeof import("../src/labs/mcp/McpOverview.tsx")
+  >("labs/mcp/McpOverview.tsx")
+  const opened: string[] = []
+  const show = (rows: FailedCallRow[]) =>
+    ui.render(
+      createElement(McpOverview, {
+        data: failedCallObservations(rows) as never,
+        onOpen: (serverId) => opened.push(serverId),
+      })
+    )
+  const servers = () =>
+    [...ui.document.querySelectorAll("table button")].map(
+      (item) => item.textContent
+    )
+  try {
+    await show([
+      ["other", 8, 8],
+      ["__other__", 3, 3],
+      ["C", 2, 2],
+      ["D", 1, 1],
+    ])
+    assert.deepEqual(servers(), ["other", "__other__", "C"])
+    await show([["C", 9, 9]])
+    assert.deepEqual(servers(), ["C"])
+    assert.equal(ui.document.querySelectorAll("tbody tr").length, 1)
+    await ui.click(ui.document.querySelector("table button"))
+    assert.deepEqual(opened, ["C"])
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP ranked server opens its tool's failed call and hides links without both IDs", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h"
+  )
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  const calls = [
+    ["linked", "trace-a", "span-a"],
+    ["no-span", "trace-b", ""],
+    ["no-trace", "", "span-c"],
+  ].map(([toolName, traceId, spanId]) => ({
+    toolName,
+    traceId,
+    spanId,
+    agentProduct: "ClaudeCode",
+    status: "error",
+    durationMs: 5,
+    timestamp: null,
+    lastError: `${toolName} timed out`,
+  }))
+  const data = failedCallObservations(failedCallRows)
+  const detail = {
+    ...data.servers[2],
+    tools: calls.map((call) => ({
+      toolName: call.toolName,
+      rawName: `mcp__A__${call.toolName}`,
+      stats: {
+        calls: 1,
+        errors: 1,
+        errorRate: 1,
+        lastError: call.lastError,
+        lastErrorCall: call,
+      },
+    })),
+    recentCalls: calls,
+  }
+  ui.setResponder(async (url) => {
+    if (url.includes("historyServer="))
+      return {
+        calls,
+        page: 1,
+        pageSize: 5,
+        total: 3,
+        totalCalls: 100,
+        complete: true,
+        scan: { scanned: 100, availableTraces: 3, truncated: false },
+      }
+    if (url.includes("detailServer=")) return { ...data, servers: [detail] }
+    return url.includes("/observations?") ? data : []
+  })
+  const links = () =>
+    [
+      ...ui.document.querySelectorAll<HTMLAnchorElement>('[role="dialog"] a'),
+    ].map((link) => {
+      const target = new URL(link.href)
+      return [
+        target.pathname,
+        target.searchParams.get("traceId"),
+        target.searchParams.get("focus_span"),
+      ]
+    })
+  try {
+    await ui.render(createElement(McpPage))
+    await ui.click(ui.document.querySelector("table button"))
+    assert.equal(new URLSearchParams(ui.search()).get("server"), "A")
+    for (const { lastError } of calls)
+      assert.ok(ui.document.body.textContent!.includes(lastError))
+    assert.deepEqual(links(), [["/trace", "trace-a", "span-a"]])
+
+    await ui.navigate(`/labs/mcp${ui.search()}&tab=calls`)
+    assert.equal(
+      ui.document.querySelectorAll('[role="dialog"] li').length,
+      calls.length
+    )
+    assert.deepEqual(links(), [["/trace", "trace-a", "span-a"]])
+  } finally {
+    await ui.cleanup()
+  }
+})
 
 test("MCP catalogue requests summaries and loads only the selected server in the same window", async () => {
   const location =
