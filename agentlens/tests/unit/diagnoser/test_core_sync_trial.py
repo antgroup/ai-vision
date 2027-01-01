@@ -109,7 +109,7 @@ def test_core_trial_allows_advisory_status_but_uses_same_evidence_gate(status, m
 
     monkeypatch.setattr(GeneralLlmExecutor, "evaluate", evaluate)
     connection = SimpleNamespace(
-        endpoint="https://example.test/v1", api_key="dummy", model_name="m", status=status
+        uuid="m", endpoint="https://example.test/v1", api_key="dummy", model_name="m", status=status
     )
     payload = LlmTrialRequest(
         space_uuid="space",

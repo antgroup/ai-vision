@@ -674,7 +674,7 @@ class Runner:
         identity_matches = self._execution_snapshot is None or (
             isinstance(frozen, dict)
             and connection is not None
-            and frozen.get("uuid") == connection_uuid
+            and frozen.get("uuid") == connection.uuid
             and isinstance(connection.endpoint, str)
             and frozen.get("endpoint", "").rstrip("/") == connection.endpoint.rstrip("/")
             and frozen.get("model_name") == connection.model_name
@@ -685,6 +685,7 @@ class Runner:
             and (connection.status == ModelConnectionStatus.AVAILABLE or trusted)
         ):
             spec["model"] = {
+                "connection_uuid": connection.uuid,
                 "endpoint": frozen["endpoint"] if frozen else connection.endpoint,
                 "model_id": frozen["model_name"] if frozen else connection.model_name,
                 "api_key": connection.api_key,

@@ -292,6 +292,7 @@ def test_trial_and_formal_execution_forward_the_same_bounded_judge_request(
     # protocol parsing and Trial/formal executors real.
     monkeypatch.setattr(base, "LLMJudge", build_judge)
     connection = SimpleNamespace(
+        uuid="model-1",
         endpoint="http://judge.test/v1",
         api_key="test-key",
         model_name="test-model",

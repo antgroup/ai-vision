@@ -138,6 +138,8 @@ def _build_judge(spec: dict[str, Any]) -> LLMJudge:
         base_url,
         api_key,
         model_id,
+        # SQL may resolve several spellings of the saved reference to the same row.
+        connection_uuid=model.get("connection_uuid", spec.get("model_connection_uuid")),
         enable_thinking=enable_thinking,
         temperature=float(temperature),
         **runtime_options,

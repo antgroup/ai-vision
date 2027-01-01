@@ -175,6 +175,7 @@ def test_source_type_matches_formal_execution_in_primary_and_attribution_prompts
     monkeypatch.setattr("agentlens.diagnoser.executors.llm.base.LLMJudge", lambda *a, **k: Judge())
     app.dependency_overrides[get_model_connection_table] = lambda: SimpleNamespace(
         get_in_space=lambda *_: SimpleNamespace(
+            uuid="model",
             endpoint="https://judge.test",
             api_key="fixture",
             model_name="test",
@@ -370,6 +371,7 @@ def test_llm_trial_renders_a_spans_expression_without_persisting(
     monkeypatch.setattr(
         "agentlens.infra.ob.tables.model_connection_table.ModelConnectionTable.get_in_space",
         lambda _self, _uuid, _space: SimpleNamespace(
+            uuid="m-test",
             endpoint="https://example.test/v1",
             api_key="test-key",
             model_name="judge",
@@ -432,6 +434,7 @@ def test_llm_trial_reads_flat_error_field_with_prefix_conflict(client, monkeypat
     monkeypatch.setattr(
         "agentlens.infra.ob.tables.model_connection_table.ModelConnectionTable.get_in_space",
         lambda _self, _uuid, _space: SimpleNamespace(
+            uuid="m-test",
             endpoint="https://example.test/v1",
             api_key="test-key",
             model_name="judge",
@@ -502,6 +505,7 @@ def test_llm_trial_uses_declared_single_metric_name(client, monkeypatch):
     monkeypatch.setattr(
         "agentlens.infra.ob.tables.model_connection_table.ModelConnectionTable.get_in_space",
         lambda _self, _uuid, _space: SimpleNamespace(
+            uuid="m-test",
             endpoint="https://example.test/v1",
             api_key="test-key",
             model_name="judge",

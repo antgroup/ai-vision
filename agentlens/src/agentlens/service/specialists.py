@@ -512,6 +512,7 @@ def trial_specialist(session, traces, payload):
                 pass
             else:
                 model_config = {
+                    "connection_uuid": model.uuid,
                     "endpoint": model.endpoint,
                     "api_key": model.api_key,
                     "model_id": model.model_name,
