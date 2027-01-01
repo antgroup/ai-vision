@@ -41,6 +41,7 @@ import {
   listSkillStats,
 } from "@/labs/skill/skillApi"
 import {
+  skillFailureSummary,
   skillProvenanceCounts,
   skillQueryErrorCode,
   skillTraceHref,
@@ -197,64 +198,89 @@ export function SkillPage() {
     () => new Map(observedStats.map((stat) => [stat.name, stat])),
     [observedStats]
   )
-  const observedIds = useMemo(
-    () => new Set(observedStats.map((stat) => stat.name)),
-    [observedStats]
+  const failures = useMemo(
+    () => ({
+      failedReads: skillFailureSummary(statByName, "failedReads"),
+      errors: skillFailureSummary(statByName, "errors"),
+    }),
+    [statByName]
   )
-  const allNames = useMemo(
-    () => [
-      ...new Set([
-        ...observedStats.map((stat) => stat.name),
-        ...configs.map((config) => config.name),
-      ]),
-    ],
-    [observedStats, configs]
-  )
-  const matchesFilter = (name: string, value: string) => {
-    const stat = statByName.get(name),
-      config = configByName.get(name),
-      provenance = stat ? skillProvenanceCounts(stat) : null
-    return (
-      value === "all" ||
-      (value === "observed" && !!stat) ||
-      (value === "imported" && statsState === "ready" && !!config && !stat) ||
-      (value === "error" && !!(stat?.errors || stat?.failedReads)) ||
-      (value === "inferred" && !!(provenance?.inferred || stat?.failedReads)) ||
-      (value === "reported" && !!provenance?.reported)
+  const observedNames = useMemo(() => [...statByName.keys()], [statByName])
+  const sortedNames = useMemo(() => {
+    const names = [...new Set([...observedNames, ...configByName.keys()])]
+    const value = (stat: SkillStat | undefined) =>
+      sort === "p95"
+        ? stat?.p95Ms
+        : sort === "errors"
+          ? stat?.errorRate
+          : stat?.calls
+    return names.sort((a, b) =>
+      sort === "name"
+        ? a.localeCompare(b)
+        : (value(statByName.get(b)) ?? -1) - (value(statByName.get(a)) ?? -1) ||
+          a.localeCompare(b)
     )
-  }
+  }, [observedNames, configByName, statByName, sort])
   const filterValues = [
     "all",
     "observed",
     "imported",
     "error",
+    "failedReads",
+    "errors",
     "inferred",
     "reported",
   ]
-  const cards = (() => {
+  const cards = useMemo(() => {
     const needle = keyword.trim().toLowerCase()
-    return allNames
-      .filter((name) => {
-        const config = configByName.get(name)
-        const matches =
-          !needle ||
-          `${name}\n${config?.description ?? ""}`.toLowerCase().includes(needle)
-        return matches && matchesFilter(name, filter)
-      })
-      .sort((a, b) => {
-        const x = statByName.get(a),
-          y = statByName.get(b)
-        const value = (stat: SkillStat | undefined) =>
-          sort === "p95"
-            ? stat?.p95Ms
-            : sort === "errors"
-              ? stat?.errorRate
-              : stat?.calls
-        return sort === "name"
-          ? a.localeCompare(b)
-          : (value(y) ?? -1) - (value(x) ?? -1) || a.localeCompare(b)
-      })
-  })()
+    if (!needle && filter === "all") return sortedNames
+    return sortedNames.filter((name) => {
+      if (needle) {
+        const description = configByName.get(name)?.description ?? ""
+        if (!`${name}\n${description}`.toLowerCase().includes(needle))
+          return false
+      }
+      switch (filter) {
+        case "all":
+          return true
+        case "observed":
+          return statByName.has(name)
+        case "imported":
+          return (
+            statsState === "ready" &&
+            configByName.has(name) &&
+            !statByName.has(name)
+          )
+        case "error":
+          return (
+            failures.failedReads.names.has(name) ||
+            failures.errors.names.has(name)
+          )
+        case "failedReads":
+        case "errors":
+          return failures[filter].names.has(name)
+        case "inferred":
+        case "reported": {
+          const stat = statByName.get(name)
+          return (
+            !!stat &&
+            (!!skillProvenanceCounts(stat)?.[filter] ||
+              (filter === "inferred" && !!stat.failedReads))
+          )
+        }
+        default:
+          return false
+      }
+    })
+  }, [
+    keyword,
+    filter,
+    sortedNames,
+    configByName,
+    statByName,
+    statsState,
+    failures,
+  ])
   const identity = JSON.stringify({
     ...params,
     from: isCustom ? fromTimestamp : undefined,
@@ -324,8 +350,13 @@ export function SkillPage() {
         )
     }
   }
-  const slowest = (pick: (stat: SkillStat) => number | null) =>
-    slowestSkillBy(observedStats, pick)
+  const slowest = useMemo(
+    () => ({
+      p50: slowestSkillBy(observedStats, (stat) => stat.p50Ms),
+      p95: slowestSkillBy(observedStats, (stat) => stat.p95Ms),
+    }),
+    [observedStats]
+  )
   return (
     <SpaceAgentGuard>
       <div className="flex min-w-0 flex-col gap-4 overflow-hidden px-4 pt-3 pb-6">
@@ -384,8 +415,8 @@ export function SkillPage() {
             {data ? (
               <SkillOverview
                 overview={data.overview}
-                slowestSkillName={slowest((stat) => stat.p95Ms)}
-                slowestP50SkillName={slowest((stat) => stat.p50Ms)}
+                slowestSkillName={slowest.p95}
+                slowestP50SkillName={slowest.p50}
               />
             ) : null}
           </LabsCatalogueOverview>
@@ -410,6 +441,28 @@ export function SkillPage() {
               </span>
             ) : null}
           </LabsCatalogueHeading>
+          {canQueryStats ? (
+            <div className="flex flex-wrap gap-x-5 gap-y-1 text-xs text-muted-foreground">
+              {(["failedReads", "errors"] as const).map((field) => {
+                const { total, names } = failures[field]
+                const events = data ? (data.overview[field] ?? total) : null
+                return (
+                  <span key={field}>
+                    {t(`labs.skill.topic.filter${field}`)}{" "}
+                    <strong className="font-medium text-foreground">
+                      {events?.toLocaleString() ?? "—"}
+                    </strong>
+                    {" · "}
+                    {!data || total === null
+                      ? t("labs.skill.topic.affectedUnknown")
+                      : t("labs.skill.topic.affectedSkills", {
+                          count: names.size,
+                        })}
+                  </span>
+                )
+              })}
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <div className="relative min-w-0 basis-full md:min-w-40 md:flex-1 md:basis-auto">
               <Search className="pointer-events-none absolute top-2 left-2 size-4 text-muted-foreground" />
@@ -596,7 +649,7 @@ export function SkillPage() {
         open={canManage && importOpen}
         onOpenChange={setImportOpen}
         spaceId={spaceId}
-        observedSkillNames={[...observedIds]}
+        observedSkillNames={observedNames}
       />
     </SpaceAgentGuard>
   )

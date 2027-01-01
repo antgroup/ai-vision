@@ -2648,3 +2648,27 @@ test("a loader tool derives the Skill from its name argument", () => {
     "other tools ignore a bare name argument"
   )
 })
+
+test("period failure totals count each affected Skill once across both filters", () => {
+  const { skillFailureSummary } = load<
+    typeof import("../src/labs/skill/skillDisplay.ts")
+  >("labs/skill/skillDisplay.ts")
+  const period = new Map([
+    ["A", { failedReads: 2, errors: 0 }],
+    ["B", { failedReads: 0, errors: 1 }],
+    ["C", { failedReads: 1, errors: 1 }],
+    ["D", { failedReads: 0, errors: 0 }],
+  ])
+  const reads = skillFailureSummary(period, "failedReads")
+  const calls = skillFailureSummary(period, "errors")
+  assert.deepEqual(reads, { total: 3, names: new Set(["A", "C"]) })
+  assert.deepEqual(calls, { total: 2, names: new Set(["B", "C"]) })
+  assert.equal(new Set([...reads.names, ...calls.names]).size, 3)
+
+  const legacy = new Map([...period, ["E", { errors: 0 }]] as const)
+  assert.deepEqual(skillFailureSummary(legacy, "failedReads"), {
+    total: null,
+    names: reads.names,
+  })
+  assert.deepEqual(skillFailureSummary(legacy, "errors"), calls)
+})

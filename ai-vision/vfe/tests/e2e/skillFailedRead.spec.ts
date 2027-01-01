@@ -231,3 +231,114 @@ for (const { label, masked, failedRead } of variants) {
     })
   })
 }
+
+test("Skill errors separate failed reads from invocation errors in the selected period", async ({
+  page,
+}, testInfo) => {
+  await prepare(page)
+  await mcpPage(page, { traceDetail: true, navigate: false })
+  const skills = [
+    { name: "load-config", calls: 0, failedReads: 2, errors: 0 },
+    { name: "run-checks", calls: 4, failedReads: 0, errors: 1 },
+    { name: "publish-report", calls: 1, failedReads: 1, errors: 1 },
+  ].map((stat) => ({
+    ...stat,
+    derived: !stat.calls,
+    sourceAgents: ["Codex"],
+    provenance: { inferred: 0, reported: stat.calls },
+    errorRate: stat.calls ? stat.errors / stat.calls : null,
+    reportedStatusCalls: stat.calls,
+    unknownStatusCalls: 0,
+    lastSeen: null,
+    totalMs: null,
+    p50Ms: null,
+    p95Ms: null,
+  }))
+  await page.route("**/labs/skill/observations?*", (route) => {
+    const query = new URL(route.request().url()).searchParams
+    const history = query.get("history_skill")
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: history
+          ? {
+              calls: [
+                {
+                  name: history,
+                  derived: false,
+                  status: "error",
+                  agentProduct: "Codex",
+                  traceId: "",
+                  spanId: "",
+                  durationMs: null,
+                  timestamp: null,
+                },
+              ],
+              page: 1,
+              limit: 5,
+              total: 1,
+              unfilteredTotal: 1,
+              totalPages: 1,
+              complete: true,
+              spanCount: 1,
+            }
+          : {
+              skills,
+              overview: {
+                calls: 5,
+                errors: 2,
+                failedReads: 3,
+                errorRate: 0.4,
+                skillCount: 3,
+                scanned: 3,
+                reportedStatusCalls: 5,
+                unknownStatusCalls: 0,
+                p50Ms: null,
+                p95Ms: null,
+                provenance: { inferred: 0, reported: 5 },
+              },
+            },
+      },
+    })
+  })
+  await page.goto(
+    "/labs/skill?spaceId=space-a&agent=Codex&from=2026-10-16T00%3A00%3A00Z&to=2026-10-17T00%3A00%3A00Z"
+  )
+  const cards = page.locator("article")
+  await expect(cards).toHaveCount(3)
+  await page.screenshot({
+    path: testInfo.outputPath("skill-errors.png"),
+    animations: "disabled",
+  })
+  const filter = page.getByRole("combobox", { name: "Filter Skills" })
+  await expect(
+    page.getByText("File read failures 3 · 2 skills affected")
+  ).toBeVisible()
+  await expect(
+    page.getByText("Invocation errors 2 · 2 skills affected")
+  ).toBeVisible()
+  await filter.selectOption({ label: "All errors" })
+  await expect(cards).toHaveCount(3)
+  await filter.selectOption({ label: "File read failures" })
+  await expect(cards).toHaveCount(2)
+  await expect(cards.filter({ hasText: "load-config" })).toBeVisible()
+  await expect(cards.filter({ hasText: "publish-report" })).toBeVisible()
+  await page.screenshot({
+    path: testInfo.outputPath("read-filter.png"),
+    animations: "disabled",
+  })
+  await filter.selectOption({ label: "Invocation errors" })
+  await expect(cards).toHaveCount(2)
+  const run = cards.filter({ hasText: "run-checks" })
+  await expect(run).toContainText("25.0%")
+  await expect(cards.filter({ hasText: "publish-report" })).toBeVisible()
+  await page.screenshot({
+    path: testInfo.outputPath("invocation-filter.png"),
+    animations: "disabled",
+  })
+  await run.click()
+  const drawer = page.getByRole("dialog")
+  await drawer.getByRole("tab", { name: "Recent calls" }).click()
+  await expect(drawer.getByText("Event details unavailable")).toBeVisible()
+  await expect(drawer.getByRole("link", { name: "View trace" })).toHaveCount(0)
+})

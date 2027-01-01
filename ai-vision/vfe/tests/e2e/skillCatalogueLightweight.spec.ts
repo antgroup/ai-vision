@@ -121,3 +121,70 @@ test("Skill catalogue searches and sorts all summaries and loads the selected de
     path: testInfo.outputPath("skill-on-demand-definition.png"),
   })
 })
+
+test("Skill error filters include off-screen matches and keep unknown rates last", async ({
+  page,
+}) => {
+  await prepare(page, language)
+  await mcpPage(page, { navigate: false })
+  const skills = [
+    ...Array.from({ length: 24 }, (_, index) =>
+      observed(`healthy-${index}`, 3)
+    ),
+    { ...observed("read-only", 0), failedReads: 1, errorRate: null },
+    { ...observed("mixed", 1), failedReads: 1, errors: 1, errorRate: 1 },
+    {
+      ...observed("partial", 2),
+      errors: 1,
+      errorRate: null,
+      unknownStatusCalls: 1,
+      reportedStatusCalls: 1,
+    },
+  ]
+  let requests = 0
+  await page.route("**/labs/skill/observations?*", (route) => {
+    requests++
+    return route.fulfill({
+      json: {
+        code: 0,
+        data: {
+          overview: {
+            skillCount: skills.length,
+            calls: 75,
+            scanned: 77,
+            errors: 2,
+            failedReads: 2,
+            errorRate: null,
+            unknownStatusCalls: 1,
+            reportedStatusCalls: 74,
+          },
+          skills,
+        },
+      },
+    })
+  })
+  await page.goto("/labs/skill?spaceId=space-a&agent=Codex")
+  const cards = page.locator('article[role="button"]')
+  await expect(cards).toHaveCount(24)
+  await expect(cards.filter({ hasText: "mixed" })).toHaveCount(0)
+  const filter = page.getByRole("combobox", { name: "Filter Skills" })
+  await filter.selectOption("error")
+  await expect(cards).toHaveCount(3)
+  await expect(cards.first()).toContainText("partial")
+  await page
+    .getByRole("combobox", { name: "Sort Skills" })
+    .selectOption("errors")
+  await expect(cards.first()).toContainText("mixed")
+  await filter.selectOption("errors")
+  await expect(cards).toHaveCount(2)
+  await expect(cards.last()).toContainText("partial")
+  await filter.selectOption("failedReads")
+  await expect(cards).toHaveCount(2)
+  await expect(cards.last()).toContainText("read-only")
+  await page
+    .getByRole("textbox", { name: uiText(language, "labs.skill.topic.search") })
+    .fill("MIX")
+  await expect(cards).toHaveCount(1)
+  await expect(cards.first()).toContainText("mixed")
+  expect(requests).toBe(1)
+})

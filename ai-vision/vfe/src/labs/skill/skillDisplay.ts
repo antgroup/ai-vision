@@ -2318,6 +2318,25 @@ export function stripRepeatedTitleHeading(body: string, name: string): string {
   return body.slice(match[0].length).trimStart()
 }
 
+/** A catalogue row covers the entire window. History can be paginated or absent. */
+export function skillFailureSummary(
+  stats: ReadonlyMap<string, { failedReads?: number; errors?: number }>,
+  field: "failedReads" | "errors"
+) {
+  const names = new Set<string>()
+  let total: number | null = 0
+  for (const [name, stat] of stats) {
+    const count = stat[field]
+    if (typeof count !== "number") {
+      total = null
+      continue
+    }
+    if (count > 0) names.add(name)
+    if (total !== null) total += count
+  }
+  return { total, names }
+}
+
 /** Only complete counters establish the source split; recentCalls is bounded. */
 export function skillProvenanceCounts(value: {
   calls: number

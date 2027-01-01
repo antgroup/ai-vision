@@ -341,6 +341,7 @@ export function SkillDrawer({
                 <SkillCallHistory
                   key={`${skillName}:${JSON.stringify(history.params)}`}
                   name={skillName}
+                  hasFailures={!!(failedReads || stat?.errors)}
                   history={history}
                   currentTraceId={currentTraceId}
                   onSelectSpan={onSelectSpan}
@@ -680,9 +681,13 @@ function RecentCalls({
   }
   return (
     <ul className="flex flex-col divide-y divide-[var(--color-border)] rounded-[12px] border border-[var(--color-border)]">
-      {calls.map((call) => (
+      {calls.map((call, index) => (
         <li
-          key={`${call.traceId}-${call.spanId}`}
+          key={
+            call.traceId && call.spanId
+              ? `${call.traceId}-${call.spanId}`
+              : index
+          }
           className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-3 gap-y-2 px-3 py-2.5 sm:flex sm:flex-wrap"
         >
           <span
@@ -753,7 +758,7 @@ function RecentCalls({
               <div>
                 <dt>Trace ID / Span ID</dt>
                 <dd>
-                  {call.traceId} / {call.spanId}
+                  {call.traceId || "—"} / {call.spanId || "—"}
                 </dd>
               </div>
             </dl>
@@ -785,6 +790,13 @@ function CallExit({
   traceHref?: (traceId: string, spanId: string, call?: SkillCallRef) => string
 }) {
   const { t } = useTranslation()
+  if (!call.traceId?.trim() || !call.spanId?.trim()) {
+    return (
+      <span className="text-xs text-muted-foreground">
+        {t("labs.skill.topic.detailsUnavailable")}
+      </span>
+    )
+  }
   if (onSelectSpan && call.traceId === currentTraceId) {
     return (
       <button
@@ -869,10 +881,12 @@ function RawSkillDefinition({ raw }: { raw: unknown }) {
 
 function SkillCallHistory({
   name,
+  hasFailures,
   history,
   ...exits
 }: {
   name: string
+  hasFailures: boolean
   history: NonNullable<SkillDrawerProps["history"]>
   currentTraceId?: string
   onSelectSpan?: (id: string) => void
@@ -1016,7 +1030,9 @@ function SkillCallHistory({
             emptyMessage={
               result.total === 0 && result.unfilteredTotal > 0
                 ? t("labs.skill.drawer.noMatchingCalls")
-                : undefined
+                : hasFailures
+                  ? t("labs.skill.topic.detailsUnavailable")
+                  : undefined
             }
             {...exits}
           />
