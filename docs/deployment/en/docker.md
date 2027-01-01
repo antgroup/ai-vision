@@ -4,7 +4,7 @@
 
 Installation, configuration, manual deployment, verification and shutdown are maintained in the [Docker deployment documentation](https://aivision.mintlify.site/en/deployment/docker). This page keeps notes tied to the source and deployment implementation. See the [aiv CLI reference](../../../aivision-cli/README.md#commands) for parameters.
 
-Install `aiv` in a permanent directory and [verify a fresh terminal](../../../aivision-cli/README.md#make-aiv-available-in-new-terminals). Routine deployment, upgrades, status, logs, rebuild and data-preserving stop use `aiv cast`, `aiv status`, `aiv logs`, `aiv redeploy` and `aiv destroy`. Retain the original target, namespace, workdir and blueprint selectors; existing-file Compose retains its exact file/env pair. Component development commands and explicit operator repair procedures below serve their narrower purposes.
+Install `aiv` in a permanent directory and [verify a fresh terminal](../../../aivision-cli/README.md#make-aiv-available-in-new-terminals). Routine deployment, upgrades, status, logs, rebuild and data-preserving stop use `aiv cast`, `aiv status`, `aiv logs`, `aiv redeploy` and `aiv destroy`. Retain the original target, namespace, workdir and blueprint selectors; existing-file Compose retains its exact file/env pair. To upgrade a deployment with managed OceanBase CE from a release bundle, see [`aiv upgrade`](../../../aivision-cli/README.md#upgrade-a-docker-deployment-with-one-command). Component development commands and explicit operator repair procedures below serve their narrower purposes.
 
 <a id="install-aiv"></a>
 

@@ -76,15 +76,7 @@ func (a *App) deployLocked() error {
 		return fmt.Errorf("ensure docker network %s: %w", net, err)
 	}
 
-	meta := DeployMeta{
-		DatastoreBackend: a.Vars["OB_BACKEND"],
-		Namespace:        a.BP.Metadata.Namespace,
-		SourceRoot:       a.SourceRoot(),
-		DeployedAt:       time.Now().Format(time.RFC3339),
-		Components:       map[string]string{},
-		Containers:       map[string]string{},
-		Discovered:       map[string]string{},
-	}
+	meta := a.deployMeta()
 
 	// Seed previously discovered values (e.g. ORG_ID) so a redeploy resolves
 	// downstream env even before this run's discovery hooks re-confirm them.
@@ -117,25 +109,54 @@ func (a *App) deployLocked() error {
 		if err := a.deployComponent(c, meta.Discovered); err != nil {
 			return err
 		}
-		meta.Components[c.Name] = c.Kind
-		if c.Kind == "container" {
-			meta.Containers[c.Name] = a.ContainerName(c)
-		}
+		a.recordComponent(&meta, c)
 	}
 
-	meta.Blueprint = a.Vars["BLUEPRINT_PATH"]
+	if err := a.saveDeployment(meta); err != nil {
+		return err
+	}
+	if a.Deferred == nil {
+		a.Log.OK("deploy complete — AI Vision stack is up")
+	}
+	return nil
+}
+
+func (a *App) deployMeta() DeployMeta {
+	return DeployMeta{
+		DatastoreBackend: a.Vars["OB_BACKEND"],
+		Namespace:        a.BP.Metadata.Namespace,
+		Blueprint:        a.Vars["BLUEPRINT_PATH"],
+		SourceRoot:       a.SourceRoot(),
+		DeployedAt:       time.Now().Format(time.RFC3339),
+		Components:       map[string]string{},
+		Containers:       map[string]string{},
+		Discovered:       map[string]string{},
+	}
+}
+
+func (a *App) recordComponent(meta *DeployMeta, c Component) {
+	meta.Components[c.Name] = c.Kind
+	if c.Kind == "container" {
+		meta.Containers[c.Name] = a.ContainerName(c)
+	}
+}
+
+func (a *App) saveDeployment(meta DeployMeta) error {
 	if err := a.State.SaveMeta(meta); err != nil {
+		if a.requireState {
+			return fmt.Errorf("persist deploy metadata: %w", err)
+		}
 		a.Log.Warn("could not persist deploy metadata: %v", err)
 	}
 	// Persist the override set so status/destroy/redeploy in this namespace
 	// resolve the same containers, ports and datastore without re-passing --var.
 	if a.Deferred == nil {
 		if err := a.State.SaveVars(a.Overrides); err != nil {
+			if a.requireState {
+				return fmt.Errorf("persist variable overrides: %w", err)
+			}
 			a.Log.Warn("could not persist variable overrides: %v", err)
 		}
-	}
-	if a.Deferred == nil {
-		a.Log.OK("deploy complete — AI Vision stack is up")
 	}
 	return nil
 }

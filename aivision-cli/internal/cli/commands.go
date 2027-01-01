@@ -44,6 +44,8 @@ func platformCommand(cmd string, args []string) (bool, error) {
 		err = cmdCast(args)
 	case "release":
 		err = cmdRelease(args)
+	case "upgrade":
+		err = cmdUpgrade(args)
 	case "generate":
 		err = cmdGenerate(args)
 	case "destroy":
@@ -870,6 +872,7 @@ Native Trace deletion:
   trace delete       Submit one explicit, confirmed Trace ID batch
 
 Deploy:
+  upgrade     Upgrade a Docker deployment from a local release bundle
   release     Download and verify a versioned release for an upgrade
   plugin      Install/status/logs/remove an optional OpenShell Sandbox plugin
   gauge       Validate the selected target's prerequisites and configuration

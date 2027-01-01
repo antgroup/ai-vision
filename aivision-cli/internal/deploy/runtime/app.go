@@ -36,6 +36,7 @@ type App struct {
 	Overrides             map[string]string
 	VarSources            map[string]string
 	Deferred              *state.DeferredDeployment
+	requireState          bool // failing to save deployment state fails the deployment
 	deferredBootstrap     bool
 	bootstrapFailureRole  string
 	bootstrapFailureStage string
