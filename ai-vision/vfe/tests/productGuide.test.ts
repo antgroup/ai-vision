@@ -1,12 +1,16 @@
 import assert from "node:assert/strict"
 import test from "node:test"
 import {
+  avaExerciseSteps,
   guideRoute,
   guideStorageKey,
   readGuideProgress,
   saveGuideProgress,
   stripDemoTraceQueryParams,
 } from "../src/components/product-guide/state.ts"
+import { analyze } from "../src/components/traces/assistant/analysis.ts"
+import type { EvidenceRow } from "../src/components/traces/assistant/evidence.ts"
+import { answerLocally } from "../src/components/traces/assistant/local.ts"
 
 test("guide progress is isolated by viewer, space and Agent including delimiter-like IDs", () => {
   const keys = [
@@ -137,6 +141,7 @@ test("paused demo retains the exact comparison pair and evidence across reload",
       qualityUrl: "/badcase?view=overview&job=job-a&task=task-a",
     }
     for (const step of [
+      ...avaExerciseSteps,
       "qualityBoard",
       "assistantTotals",
       "assistantDrivers",
@@ -216,4 +221,144 @@ test("stripDemoTraceQueryParams removes demo-owned scene and flags while preserv
   assert.equal(userScene.get("scene"), "checkout")
   assert.equal(userScene.has("demo_cost_scene"), false)
   assert.equal(userScene.has("demo_assistant"), false)
+})
+
+test("AVA local tool-failure exercise queries cite only failed tool calls across all locales and reflect fixture changes", async () => {
+  const t = (key: string, values?: Record<string, unknown>) =>
+    values ? `${key}:${JSON.stringify(values)}` : key
+  const traceBRows: EvidenceRow[] = [
+    {
+      id: "1111111111111111",
+      name: "Policy lookup",
+      parentId: null,
+      status: "ok",
+      callType: "other",
+      durationMs: 5200,
+      tokens: null,
+      model: null,
+      startMs: 0,
+    },
+    {
+      id: "2222222222222222",
+      name: "ChatOpenAI",
+      parentId: "1111111111111111",
+      status: "ok",
+      callType: "model",
+      durationMs: 900,
+      tokens: 1120,
+      model: "gpt-4o-mini",
+      startMs: 0,
+    },
+    {
+      id: "3333333333333333",
+      name: "retrieve_policy",
+      parentId: "1111111111111111",
+      status: "error",
+      callType: "tool",
+      durationMs: 3200,
+      tokens: null,
+      model: null,
+      startMs: 1000,
+      tool: "storage_policy.retrieve_policy",
+      mcp: "storage_policy",
+    },
+    {
+      id: "3444444444444444",
+      name: "retrieve_policy",
+      parentId: "1111111111111111",
+      status: "ok",
+      callType: "tool",
+      durationMs: 600,
+      tokens: null,
+      model: null,
+      startMs: 4300,
+      tool: "storage_policy.retrieve_policy",
+      mcp: "storage_policy",
+    },
+  ]
+  const traceARows: EvidenceRow[] = [
+    {
+      id: "4444444444444444",
+      name: "Policy lookup (healthy)",
+      parentId: null,
+      status: "ok",
+      callType: "other",
+      durationMs: 1400,
+      tokens: null,
+      model: null,
+      startMs: 0,
+    },
+    {
+      id: "6666666666666666",
+      name: "retrieve_policy",
+      parentId: "4444444444444444",
+      status: "ok",
+      callType: "tool",
+      durationMs: 500,
+      tokens: null,
+      model: null,
+      startMs: 750,
+      tool: "storage_policy.retrieve_policy",
+      mcp: "storage_policy",
+    },
+  ]
+  const signal = new AbortController().signal
+  const statsB = await analyze(traceBRows, signal)
+  const statsA = await analyze(traceARows, signal)
+  for (const question of [
+    "Which tools failed?",
+    "哪些工具失败了？",
+    "失敗したツールはどれですか？",
+  ]) {
+    const answerB = answerLocally({
+      question,
+      scope: "spans",
+      rows: traceBRows,
+      stats: statsB,
+      t,
+    })
+    assert.equal(answerB.topic, "errors")
+    assert.equal(answerB.model, undefined)
+    assert.deepEqual(answerB.refs, [3])
+    assert.deepEqual(answerB.selection, {
+      filters: { type: "tool", outcome: "error" },
+      total: 1,
+    })
+
+    const answerA = answerLocally({
+      question,
+      scope: "spans",
+      rows: traceARows,
+      stats: statsA,
+      t,
+    })
+    assert.equal(answerA.topic, "errors")
+    assert.equal(answerA.model, undefined)
+    assert.deepEqual(answerA.refs, [])
+    assert.deepEqual(answerA.selection, {
+      filters: { type: "tool", outcome: "error" },
+      total: 0,
+    })
+  }
+
+  const changedTraceARows: EvidenceRow[] = [
+    ...traceARows.slice(0, 1),
+    {
+      ...traceARows[1],
+      id: "7777777777777777",
+      name: "billing_lookup",
+      status: "error",
+      tool: "billing_lookup",
+    },
+  ]
+  const changedStatsA = await analyze(changedTraceARows, signal)
+  const changedAnswerA = answerLocally({
+    question: "Which tools failed?",
+    scope: "spans",
+    rows: changedTraceARows,
+    stats: changedStatsA,
+    t,
+  })
+  assert.deepEqual(changedAnswerA.refs, [2])
+  assert.equal(changedAnswerA.selection?.total, 1)
 })

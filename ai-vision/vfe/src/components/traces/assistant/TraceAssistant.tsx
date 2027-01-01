@@ -969,9 +969,45 @@ function Conversation({
     route: checkQuestion,
   }
   const welcome = !answers.length && !pending && !problem
+  const latestLocalToolErrors =
+    scope === "spans" && !analyzing && !browsing && !inspecting
+      ? [...answers]
+          .reverse()
+          .find(
+            (item) =>
+              !item.model &&
+              item.topic === "errors" &&
+              item.selection?.filters.type === "tool" &&
+              item.selection?.filters.outcome === "error"
+          )
+      : undefined
+  const toolErrorSpanIds = latestLocalToolErrors
+    ? latestLocalToolErrors.refs
+        .map((ref) => rows[ref - 1]?.id)
+        .filter((id): id is string => Boolean(id))
+    : []
+  const firstToolErrorRow = latestLocalToolErrors?.refs[0]
+    ? rows[latestLocalToolErrors.refs[0] - 1]
+    : undefined
+  const firstToolErrorName = firstToolErrorRow
+    ? firstToolErrorRow.tool || firstToolErrorRow.name || ""
+    : ""
   return (
     <section
       data-testid="trace-assistant"
+      data-guide-state={hidden ? "hidden" : "ready"}
+      data-guide-scope={scope}
+      data-guide-mode={connection ? "model" : "local"}
+      data-guide-tool-error-query={latestLocalToolErrors ? "answered" : ""}
+      data-guide-tool-error-count={
+        latestLocalToolErrors
+          ? String(
+              latestLocalToolErrors.selection?.total ?? toolErrorSpanIds.length
+            )
+          : ""
+      }
+      data-guide-tool-error-spans={toolErrorSpanIds.join(",")}
+      data-guide-tool-error-name={firstToolErrorName}
       aria-label={t("traceAssistant.title")}
       className={cn(
         "flex h-full min-h-0 min-w-0 flex-col bg-background",
@@ -1037,6 +1073,7 @@ function Conversation({
             type="button"
             size="icon-sm"
             variant="ghost"
+            data-testid="trace-assistant-close"
             onClick={onClose}
             title={t("common.close")}
             aria-label={t("common.close")}
@@ -1429,7 +1466,10 @@ function Conversation({
               {t("traceAssistant.setup")}
             </Link>
           )}
-          <div className="relative rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10">
+          <div
+            data-product-guide="assistant-composer"
+            className="relative rounded-xl border bg-background p-2.5 focus-within:border-chart-1/70 focus-within:ring-2 focus-within:ring-chart-1/10"
+          >
             <textarea
               ref={input}
               disabled={!rows.length}

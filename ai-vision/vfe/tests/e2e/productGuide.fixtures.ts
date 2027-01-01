@@ -38,6 +38,11 @@ export type FixtureState = {
   comparisonDetailError?: boolean
   comparisonPartial?: boolean
   invalidComparisonReceipt?: boolean
+  demoTraceOverride?: typeof guideTrace
+  comparisonTraceOverride?: typeof guideTrace
+  includeComparisonTraceInList?: boolean
+  assistantModelRequests?: unknown[]
+  modelConnections?: Array<Record<string, unknown>>
   mcpConfigWrites?: McpServerConfig[][]
   mcpConfigs?: McpServerConfig[]
   mcpConfigReadbacks?: number
@@ -874,15 +879,18 @@ export function guideFixture(
     ;(state.demoWrites ??= []).push(body)
     state.noAgent = false
     state.empty = false
+    const demoTraceCount = state.demoTraceOverride?.spans.length ?? 3
+    const comparisonTraceCount =
+      state.comparisonTraceOverride?.spans.length ?? 3
     return ok({
       agent_uuid: guideAgent,
       agent_product: "langfuse",
       trace_id: guideTraceId,
-      span_count: 3,
+      span_count: demoTraceCount,
       comparison_trace_id: state.invalidComparisonReceipt
         ? guideTraceId
         : guideComparisonTraceId,
-      comparison_span_count: 3,
+      comparison_span_count: comparisonTraceCount,
       diagnoser_uuid: "rule-a",
       scenarios: {
         session: {
@@ -1467,11 +1475,34 @@ export function guideFixture(
       body.filters.some(
         (filter) => filter.field === "trace_id" && filter.op === "in"
       )
+    const comparisonListRow = {
+      ...traceRow,
+      trace_id: guideComparisonTraceId,
+      name:
+        state.comparisonTraceOverride?.spans[0]?.name ??
+        "Policy lookup (healthy)",
+      span_count: state.comparisonTraceOverride?.spans.length ?? 3,
+      status_code: 1,
+      ioPreview: {
+        ...traceRow.ioPreview,
+        rootObservationId:
+          state.comparisonTraceOverride?.semantics.rootObservationId ??
+          guideComparisonTrace.semantics.rootObservationId,
+        input:
+          state.comparisonTraceOverride?.semantics.input ??
+          guideComparisonTrace.semantics.input,
+        output:
+          state.comparisonTraceOverride?.semantics.output ??
+          guideComparisonTrace.semantics.output,
+      },
+    }
     const rows = state.empty
       ? []
       : sessionTurns
         ? guideDemoTurnIds.map((trace_id) => ({ ...traceRow, trace_id }))
-        : [traceRow]
+        : state.includeComparisonTraceInList
+          ? [traceRow, comparisonListRow]
+          : [traceRow]
     return ok({
       data: rows,
       meta: {
@@ -1515,7 +1546,9 @@ export function guideFixture(
         status: 503,
         body: { code: 503, message: "Fixture detail unavailable" },
       }
-    const detail = state.demoWrites?.length ? guideDemoTrace : guideTrace
+    const detail =
+      state.demoTraceOverride ??
+      (state.demoWrites?.length ? guideDemoTrace : guideTrace)
     return ok(
       state.partialTrace
         ? { ...detail, meta: { complete: false, expectedSpanCount: 4 } }
@@ -1529,13 +1562,18 @@ export function guideFixture(
         status: 503,
         body: { code: 503, message: "Fixture comparison unavailable" },
       }
+    const comparisonDetail =
+      state.comparisonTraceOverride ?? guideComparisonTrace
     return ok(
       state.comparisonPartial
         ? {
-            ...guideComparisonTrace,
-            meta: { complete: false, expectedSpanCount: 3 },
+            ...comparisonDetail,
+            meta: {
+              complete: false,
+              expectedSpanCount: comparisonDetail.spans.length,
+            },
           }
-        : guideComparisonTrace
+        : comparisonDetail
     )
   }
   if (path.endsWith(`/trace/${guideThirdTraceId}/detail`))
@@ -1559,7 +1597,10 @@ export function guideFixture(
           ? guideSubagentTrace
           : path.includes(guideUnknownUsageTraceId)
             ? guideUnknownUsageTrace
-            : guideTrace
+            : path.includes(guideComparisonTraceId)
+              ? (state.comparisonTraceOverride ?? guideComparisonTrace)
+              : (state.demoTraceOverride ??
+                (state.demoWrites?.length ? guideDemoTrace : guideTrace))
     return ok({
       span: detail.spans.find((span) => path.includes(span.span_id)),
     })
@@ -1582,8 +1623,19 @@ export function guideFixture(
     })
   if (path.endsWith("/sessions/usage")) return ok({ data: [] })
   if (path.endsWith("/sessions/io")) return ok({ data: [] })
+  if (path.endsWith("/trace-assistant/ask") && method === "POST") {
+    ;(state.assistantModelRequests ??= []).push(body)
+    state.unexpected.push(`${method} ${path}`)
+    return {
+      status: 500,
+      body: {
+        code: 5001,
+        message: "Unexpected model inference request during local exercise",
+      },
+    }
+  }
   if (path.endsWith("/diagnose/model-connections") && method === "GET")
-    return ok({ items: [] })
+    return ok({ items: state.modelConnections ?? [] })
   if (path.endsWith("/diagnose/datasets/dataset-a") && method === "GET")
     return ok({ uuid: "dataset-a", spec: {} })
   if (path.endsWith("/diagnose/datasets/dataset-b") && method === "GET")

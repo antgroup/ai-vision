@@ -2388,6 +2388,10 @@ export function NativeTraceDetail({
                 : "error"
         }
         data-guide-selected={selectedSpanId || ""}
+        data-guide-selected-name={selectedSpanDisplayName.slice(0, 120)}
+        data-guide-selected-error={(
+          selectedSpan?.status?.message?.trim() ?? ""
+        ).slice(0, 120)}
         onEscapeKeyDown={(event) => {
           // An inner image preview owns Escape before the trace sheet.
           if (

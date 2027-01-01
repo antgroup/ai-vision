@@ -7979,8 +7979,23 @@
       "demoSelectUnknownSpan": "Select the Legacy gateway completion span to verify that omitted usage stays unknown.",
       "mcpSearch": "Search MCP registries, for example fetch. Official registry entries can generate configuration; directory results link to the original project’s setup instructions.",
       "mcpRegistrySelect": "Choose a service from the official registry results and click Configure.",
-      "mcpRegistryConfigure": "Review the source, installation option and required fields, then preview. Keep the original server name to avoid falsely linking it to the example call."
+      "mcpRegistryConfigure": "Review the source, installation option and required fields, then preview. Keep the original server name to avoid falsely linking it to the example call.",
+      "avaExerciseOpen": "Before revealing the enhanced view, try investigating this trace with local AVA (no model key needed). Open Trace Assistant to start, or skip the exercise.",
+      "avaExerciseLocalMode": "Switch AVA back to local mode so this exercise runs on trace data without sending a model request.",
+      "avaExerciseAskB": "Ask “{{exerciseQuestion}}” in local mode to find which tool calls failed in trace B.",
+      "avaExerciseInspectB": "AVA cited 1 failed tool call ({{callName}}) in trace B. Open the cited call from AVA to inspect its original span.",
+      "avaExerciseInspectBMultiple": "AVA cited {{count}} failed tool calls in trace B (first: {{callName}}). Open a cited call from AVA to inspect its original span.",
+      "avaExerciseInspectBGeneric": "AVA cited failed tool evidence in trace B. Open the cited call from AVA to inspect its original span.",
+      "avaExerciseSwitchAWithError": "You opened {{callName}} ({{spanError}}). Next, switch to trace A and ask the same question independently.",
+      "avaExerciseSwitchAWithName": "You opened {{callName}}. Next, switch to trace A and ask the same question independently.",
+      "avaExerciseSwitchA": "Next, switch to trace A and ask the same question independently to verify no results carry over.",
+      "avaExerciseOpenA": "You are now on trace A. Open Trace Assistant (AVA) to analyze this trace independently with no leftover results from trace B.",
+      "avaExerciseAskA": "Ask “{{exerciseQuestion}}” again in local mode on trace A to check its own tool results.",
+      "avaExerciseDoneClean": "Trace A reported 0 failed tool calls, with no references or results carried over from trace B. Repeat this local check in your own project without configuring a model, or continue the demo walkthrough.",
+      "avaExerciseDoneFailuresWithName": "Trace A independently reported {{count}} failed tool call(s) ({{callName}}), with no results carried over from trace B. Repeat this local check in your own project without configuring a model, or continue the demo walkthrough.",
+      "avaExerciseDoneFailures": "Trace A independently reported {{count}} failed tool call(s), with no results carried over from trace B. Repeat this local check in your own project without configuring a model, or continue the demo walkthrough."
     },
+    "exerciseQuestion": "Which tools failed?",
     "actions": {
       "retryDashboard": "Refresh dashboard",
       "next": "Continue",
@@ -8003,12 +8018,17 @@
       "viewQualityBoard": "Open Quality Board",
       "openReleaseReview": "Inspect Orion review",
       "openTraceAssistant": "Open Trace Assistant",
-      "openUnknownUsage": "Inspect unreported usage"
+      "openUnknownUsage": "Inspect unreported usage",
+      "skipExercise": "Skip exercise",
+      "switchToTraceA": "Switch to Trace A",
+      "openOwnProject": "Use in my project",
+      "continueDemoGuide": "Continue walkthrough"
     },
     "continue": "Continue walkthrough",
     "browse": "Explore existing data",
     "phases": {
       "dashboard": "Explore the dashboard",
+      "avaExercise": "Investigate with AVA",
       "mcp": "Understand MCP calls",
       "diagnosis": "Run a rule diagnosis",
       "compare": "Compare Traces",

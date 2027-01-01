@@ -31,10 +31,27 @@ export const subagentSteps = [
   "subagentPreviews",
 ] as const
 
+export const avaExerciseSteps = [
+  "avaExerciseOpen",
+  "avaExerciseAskB",
+  "avaExerciseInspectB",
+  "avaExerciseSwitchA",
+  "avaExerciseOpenA",
+  "avaExerciseAskA",
+  "avaExerciseDone",
+] as const
+
+export const avaExerciseTraceASteps = [
+  "avaExerciseOpenA",
+  "avaExerciseAskA",
+  "avaExerciseDone",
+] as const
+
 export const guideSteps = [
   ...connectionSteps,
   ...dashboardSteps,
   "traces",
+  ...avaExerciseSteps,
   "enhanced",
   "enhancedCall",
   "mcpConfig",

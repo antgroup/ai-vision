@@ -7979,8 +7979,23 @@
       "demoSelectUnknownSpan": "Legacy gateway completion スパンを選択して、未報告の使用量が不明のまま表示される点を確認してください。",
       "mcpSearch": "fetch などで MCP レジストリを検索します。公式レジストリから設定を生成できます。ディレクトリの結果からは元のプロジェクトの手順を確認できます。",
       "mcpRegistrySelect": "公式レジストリの検索結果からサービスを選び、「設定」をクリックします。",
-      "mcpRegistryConfigure": "提供元、インストール方法、必須項目を確認してプレビューします。サンプルの呼び出しと誤って関連付けないよう、元のサービス名を保持します。"
+      "mcpRegistryConfigure": "提供元、インストール方法、必須項目を確認してプレビューします。サンプルの呼び出しと誤って関連付けないよう、元のサービス名を保持します。",
+      "avaExerciseOpen": "拡張ビューを見る前に、ローカル AVA でこのトレースを調査してみましょう（モデルキー不要）。トレースアシスタントを開いて開始するか、演習をスキップできます。",
+      "avaExerciseLocalMode": "モデル推論リクエストを送らずにトレースデータだけで演習を進めるため、AVA をローカルモードに戻してください。",
+      "avaExerciseAskB": "ローカルモードで「{{exerciseQuestion}}」と質問し、Trace B で失敗したツール呼び出しを見つけましょう。",
+      "avaExerciseInspectB": "AVA は Trace B で失敗したツール呼び出し 1 件（{{callName}}）を引用しました。引用から元の呼び出しを開いて詳細を確認してください。",
+      "avaExerciseInspectBMultiple": "AVA は Trace B で {{count}} 件の失敗したツール呼び出しを引用しました（先頭：{{callName}}）。引用から元の呼び出しを開いて確認してください。",
+      "avaExerciseInspectBGeneric": "AVA が Trace B の失敗したツール呼び出しを引用しました。引用から元の呼び出しを開いて確認してください。",
+      "avaExerciseSwitchAWithError": "{{callName}}（{{spanError}}）を開きました。次に Trace A に切り替え、同じ質問を独立して確認します。",
+      "avaExerciseSwitchAWithName": "{{callName}} を開きました。次に Trace A に切り替え、同じ質問を独立して確認します。",
+      "avaExerciseSwitchA": "次に Trace A に切り替え、同じ質問を独立して実行し、前の結果が残らないことを確認します。",
+      "avaExerciseOpenA": "Trace A に切り替わりました。トレースアシスタント（AVA）を開き、Trace B の結果が残らない状態で独立して調査しましょう。",
+      "avaExerciseAskA": "Trace A のローカルモードでもう一度「{{exerciseQuestion}}」と質問し、このトレース固有の結果を確認しましょう。",
+      "avaExerciseDoneClean": "Trace A ではツール失敗が 0 件となり、Trace B の引用や結果は一切残りませんでした。モデルを設定せずに自分のプロジェクトでも同じ調査を繰り返すか、デモガイドを続けられます。",
+      "avaExerciseDoneFailuresWithName": "Trace A は Trace B の結果を引き継がず、独立して {{count}} 件のツール失敗（{{callName}}）を報告しました。モデルを設定せずに自分のプロジェクトでも同じ調査を繰り返すか、デモガイドを続けられます。",
+      "avaExerciseDoneFailures": "Trace A は Trace B の結果を引き継がず、独立して {{count}} 件のツール失敗を報告しました。モデルを設定せずに自分のプロジェクトでも同じ調査を繰り返すか、デモガイドを続けられます。"
     },
+    "exerciseQuestion": "失敗したツールはどれですか？",
     "actions": {
       "retryDashboard": "ダッシュボードを更新",
       "next": "続ける",
@@ -8003,12 +8018,17 @@
       "viewQualityBoard": "品質ダッシュボードを開く",
       "openReleaseReview": "Orion レビューを確認",
       "openTraceAssistant": "トレースアシスタントを開く",
-      "openUnknownUsage": "未報告の使用量を確認"
+      "openUnknownUsage": "未報告の使用量を確認",
+      "skipExercise": "演習をスキップ",
+      "switchToTraceA": "Trace A に切り替え",
+      "openOwnProject": "自分のプロジェクトへ",
+      "continueDemoGuide": "デモガイドを続ける"
     },
     "continue": "ガイドを続ける",
     "browse": "既存データを見る",
     "phases": {
       "dashboard": "ダッシュボードを見る",
+      "avaExercise": "AVA で調査",
       "mcp": "MCP 呼び出しを理解",
       "diagnosis": "ルール診断",
       "compare": "トレース比較",

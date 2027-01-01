@@ -7965,8 +7965,23 @@
       "demoSelectUnknownSpan": "选择 Legacy gateway completion 节点，确认未上报用量保持未知而非归零。",
       "mcpSearch": "搜索 MCP 仓库，例如 fetch。官方仓库支持选择服务并生成配置；目录结果可以打开原项目了解接入方式。",
       "mcpRegistrySelect": "从官方仓库的结果中选择一个服务，点击「配置」。",
-      "mcpRegistryConfigure": "核对服务来源、安装方式和必填项，再预览配置。保留服务原名，避免与示例调用错误关联。"
+      "mcpRegistryConfigure": "核对服务来源、安装方式和必填项，再预览配置。保留服务原名，避免与示例调用错误关联。",
+      "avaExerciseOpen": "在查看增强视图前，先试着用本地 AVA 排查这条轨迹（无需配置模型）。打开轨迹助手开始练习，或直接跳过。",
+      "avaExerciseLocalMode": "请将 AVA 切回本地模式，仅基于当前轨迹数据完成练习，不发起模型推理请求。",
+      "avaExerciseAskB": "在本地模式下提问“{{exerciseQuestion}}”，找出 Trace B 中失败的工具调用。",
+      "avaExerciseInspectB": "AVA 在 Trace B 中引用了 1 次失败的工具调用（{{callName}}）。从 AVA 中打开该引用，查看原始调用详情。",
+      "avaExerciseInspectBMultiple": "AVA 在 Trace B 中引用了 {{count}} 次失败的工具调用（首个：{{callName}}）。从 AVA 中打开引用，查看原始调用详情。",
+      "avaExerciseInspectBGeneric": "AVA 已在 Trace B 中引用失败的工具调用。从 AVA 中打开该引用，查看原始调用详情。",
+      "avaExerciseSwitchAWithError": "你已打开 {{callName}}（{{spanError}}）。接下来切换到 Trace A，独立提出相同问题进行核对。",
+      "avaExerciseSwitchAWithName": "你已打开 {{callName}}。接下来切换到 Trace A，独立提出相同问题进行核对。",
+      "avaExerciseSwitchA": "接下来切换到 Trace A，独立提出相同问题，确认不会残留前一条轨迹的结果。",
+      "avaExerciseOpenA": "当前已切换到 Trace A。打开轨迹助手（AVA），在无 Trace B 残留结果的情况下独立分析这条轨迹。",
+      "avaExerciseAskA": "在 Trace A 的本地模式下再次提问“{{exerciseQuestion}}”，查看这条轨迹自身的工具结果。",
+      "avaExerciseDoneClean": "Trace A 报告了 0 次工具失败，未残留 Trace B 的任何引用或结果。你可以不配置模型直接在自己的项目中复用这套排查方式，或继续示例引导。",
+      "avaExerciseDoneFailuresWithName": "Trace A 独立报告了 {{count}} 次工具失败（{{callName}}），未残留 Trace B 的结果。你可以不配置模型直接在自己的项目中复用这套排查方式，或继续示例引导。",
+      "avaExerciseDoneFailures": "Trace A 独立报告了 {{count}} 次工具失败，未残留 Trace B 的结果。你可以不配置模型直接在自己的项目中复用这套排查方式，或继续示例引导。"
     },
+    "exerciseQuestion": "哪些工具失败了？",
     "actions": {
       "retryDashboard": "刷新看板",
       "next": "继续",
@@ -7989,12 +8004,17 @@
       "viewQualityBoard": "查看质量看板",
       "openReleaseReview": "查看 Orion 发布评审",
       "openTraceAssistant": "打开轨迹助手",
-      "openUnknownUsage": "查看未上报用量"
+      "openUnknownUsage": "查看未上报用量",
+      "skipExercise": "跳过练习",
+      "switchToTraceA": "切换到 Trace A",
+      "openOwnProject": "前往我的项目",
+      "continueDemoGuide": "继续示例引导"
     },
     "continue": "继续引导",
     "browse": "直接看数据",
     "phases": {
       "dashboard": "浏览看板",
+      "avaExercise": "用 AVA 排查",
       "mcp": "理解 MCP 调用",
       "diagnosis": "规则诊断",
       "compare": "Trace 对比",
