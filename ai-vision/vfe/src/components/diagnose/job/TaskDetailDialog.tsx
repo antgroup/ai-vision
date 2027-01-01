@@ -3,11 +3,11 @@
  *
  * 通过 spaceId + taskUuid 拉取详情 (useQuery)
  * 含：所属 Job / 状态 / 触发时间 / 开始 / 结束 / 耗时 / Worker / Attempt
- * 底部：取消按钮（pending/dispatched 状态可点）+ 关闭
+ * 底部：取消按钮（pending/dispatched/running 状态可点）+ 关闭
  */
 
 import { Link } from "react-router-dom"
-import { useId, useState } from "react"
+import { useId, useRef, useState } from "react"
 import { useTranslation } from "react-i18next"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { Loader2, X, Trash2 } from "lucide-react"
@@ -36,12 +36,17 @@ import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useAgent } from "@/contexts/AgentContext"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { qualityResultsUrl } from "../qualityResultsUrl"
-import type { JobDTO } from "../types"
+import type { JobDTO, TaskDTO } from "../types"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
 
 import { cancelTask, deleteTask, getTask } from "../diagnoseApi"
 import { JudgeRequestSummaryView } from "../JudgeRequestSummaryView"
+import {
+  canCancelTask,
+  isUnfinished,
+  taskDisplayStatus,
+} from "./taskCancellation"
 import { TaskStatsContent } from "./TaskOutcomeContent"
 
 interface TaskDetailDialogProps {
@@ -67,27 +72,66 @@ export function TaskDetailDialog({
   const queryClient = useQueryClient()
   const taskReadId = useId()
   const open = !!taskUuid
+  const cancelInFlight = useRef(false)
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
+  const taskQueryKey = [
+    "diagnose-task",
+    spaceId,
+    taskUuid,
+    user?.user_uuid,
+    taskReadId,
+  ]
   const taskQuery = useQuery({
-    queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid, taskReadId],
+    queryKey: taskQueryKey,
     queryFn: ({ signal }) => getTask(spaceId, taskUuid!, signal),
     enabled: !!taskUuid && !!user?.user_uuid,
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchInterval: ({ state }) => {
+      const task = state.data
+      if (state.error || !task || !isUnfinished(task.status)) return false
+      return taskDisplayStatus(task.status, task.cancel_requested_at) ===
+        "canceling"
+        ? 2_000
+        : 10_000
+    },
   })
 
   const cancelMutation = useMutation({
-    mutationFn: () => cancelTask(spaceId, taskUuid!),
-    onSuccess: () => {
-      toast.success(t("diagnose.job.task.cancelSuccess"))
-      queryClient.invalidateQueries({
-        queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid],
-      })
-      queryClient.invalidateQueries({ queryKey: ["settings"] })
+    mutationFn: ({
+      targetSpace,
+      targetUuid,
+    }: {
+      targetSpace: string
+      targetUuid: string
+      readKey: typeof taskQueryKey
+    }) => cancelTask(targetSpace, targetUuid),
+    onSuccess: async (updated, { readKey }) => {
+      await queryClient.cancelQueries({ queryKey: readKey })
+      queryClient.setQueryData<TaskDTO>(readKey, (current) =>
+        current?.status === "canceled" ? current : updated
+      )
+      toast.success(
+        t(
+          updated.status === "running"
+            ? "diagnose.job.task.cancelRequested"
+            : "diagnose.job.task.cancelSuccess"
+        )
+      )
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error, { readKey }) => {
+      toast.error(e.message)
+      void queryClient.invalidateQueries({ queryKey: readKey })
+    },
+    onSettled: (_data, _error, { targetSpace }) => {
+      cancelInFlight.current = false
+      void queryClient.invalidateQueries({
+        queryKey: ["diagnose-tasks", targetSpace],
+      })
+      void queryClient.invalidateQueries({ queryKey: ["settings"] })
+    },
   })
 
   const deleteMutation = useMutation({
@@ -115,10 +159,10 @@ export function TaskDetailDialog({
           agentProduct: currentAgent.agent_product,
         }
       : null
-  const canCancel =
-    canManage &&
-    !task?.quick_run &&
-    (task?.status === "pending" || task?.status === "dispatched")
+  const canCancel = canCancelTask(
+    task,
+    canManage && task?.uuid === taskUuid && task?.job_uuid === job?.uuid
+  )
   const canDelete =
     canManage &&
     task &&
@@ -175,7 +219,9 @@ export function TaskDetailDialog({
               </dt>
               <dd>
                 <Badge variant="outline" className="text-xs">
-                  {t(`diagnose.job.taskStatus.${task.status}`)}
+                  {t(
+                    `diagnose.job.taskStatus.${taskDisplayStatus(task.status, task.cancel_requested_at)}`
+                  )}
                 </Badge>
                 {!taskQuery.isFetching && task.source_data_deleted ? (
                   <span role="status" className="ml-2 text-muted-foreground">
@@ -264,6 +310,17 @@ export function TaskDetailDialog({
                   </dd>
                 </>
               ) : null}
+              {!task.source_data_deleted &&
+              task.status === "canceled" &&
+              !task.stats &&
+              task.judge_request_summary_state === "available" ? (
+                <dd className="col-span-full mt-2 min-w-0 text-xs">
+                  <JudgeRequestSummaryView
+                    summary={task.judge_request_summary}
+                    state={task.judge_request_summary_state}
+                  />
+                </dd>
+              ) : null}
             </dl>
           )}
         </div>
@@ -281,7 +338,15 @@ export function TaskDetailDialog({
               variant="destructive"
               size="sm"
               disabled={cancelMutation.isPending}
-              onClick={() => cancelMutation.mutate()}
+              onClick={() => {
+                if (cancelInFlight.current || !taskUuid) return
+                cancelInFlight.current = true
+                cancelMutation.mutate({
+                  targetSpace: spaceId,
+                  targetUuid: taskUuid,
+                  readKey: taskQueryKey,
+                })
+              }}
             >
               {cancelMutation.isPending ? (
                 <Loader2 className="mr-1 size-3 animate-spin" />

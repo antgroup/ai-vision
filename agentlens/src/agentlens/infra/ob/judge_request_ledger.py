@@ -10,6 +10,7 @@ from uuid import uuid4
 
 from sqlalchemy import select
 
+from agentlens.domain.errors import TaskCancellationRequested
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.execution_revision import SUPPORTED_EXECUTOR_REVISIONS
 from agentlens.domain.judge_usage import judge_request_summary, validate_ledger
@@ -49,6 +50,8 @@ class TaskJudgeRequestLedger:
                 row = self._row(session, task_uuid)
                 if (row.status, row.worker, row.attempt) != ("running", worker_uuid, task_attempt):
                     raise AttemptAuditError("Task request ownership fence rejected")
+                if row.cancel_requested_at is not None:
+                    raise TaskCancellationRequested
                 snapshot = row.execution_snapshot or {}
                 policy = validate_execution_policy(snapshot.get("execution_policy"))
                 if (
@@ -79,7 +82,7 @@ class TaskJudgeRequestLedger:
                 row.judge_request_ledger = ledger
                 session.commit()
                 return ticket
-        except (AttemptRefused, AttemptAuditError):
+        except (AttemptRefused, AttemptAuditError, TaskCancellationRequested):
             raise
         except Exception:
             raise AttemptAuditError("Task request reservation persistence failed") from None
@@ -88,6 +91,8 @@ class TaskJudgeRequestLedger:
         try:
             with self._sf() as session:
                 row = self._row(session, task_uuid)
+                if updates["outcome"] == "dispatch_unknown" and row.cancel_requested_at is not None:
+                    raise TaskCancellationRequested
                 ledger = deepcopy(validate_ledger(row.judge_request_ledger))
                 entry = next((e for e in ledger["entries"] if e["request_uuid"] == ticket), None)
                 if entry is None:
@@ -103,7 +108,7 @@ class TaskJudgeRequestLedger:
                 validate_ledger(ledger)
                 row.judge_request_ledger = ledger
                 session.commit()
-        except AttemptAuditError:
+        except (AttemptAuditError, TaskCancellationRequested):
             raise
         except Exception:
             raise AttemptAuditError("Task request observation persistence failed") from None

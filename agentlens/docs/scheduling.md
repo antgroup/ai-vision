@@ -127,7 +127,8 @@ T=120~150s  Worker B 的 ElectorLoop tick 发现 expires_at < NOW
                     │SUCCEED │ │ FAILED   │（终态，不自动重试）
                     └────────┘ └─────────┘
 
-         PENDING/DISPATCHED 可 cancel → CANCELED；RUNNING 不可取消
+         PENDING/DISPATCHED → CANCELED
+         RUNNING → RUNNING (cancel_requested_at set) → CANCELED
 ```
 
 ### 调度流程（Master 视角）
@@ -222,14 +223,15 @@ Client，刷出 BatchSpanProcessor 中剩余记录。再次当选 Master 时创�
 | 检查项 | 条件 | 操作 |
 |---|---|---|
 | dispatch 超时 | `status=dispatched` 且 `gmt_modified < NOW-300s` | 未超限则回退 PENDING；超限则 FAILED |
-| 死节点救援 | `status=running` 且 worker 心跳已过期 | 未超限则回退 PENDING；超限则 FAILED |
+| 死节点救援 | `status=running` 且 worker 心跳已过期 | 已接受取消则 CANCELED；其余未超限则 PENDING，超限则 FAILED |
 
 上述两类恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
 `MAX_TASK_ATTEMPTS` 判断：`attempt` 小于上限时保留原 `scheduled_at`、清理 worker 和旧 Stats 并回退
 PENDING；大于等于上限时清理旧 Stats 并直接 FAILED。`attempt` 仍只在
 `DISPATCHED -> RUNNING` 时加一，默认最多开始两次实际执行。未进入 RUNNING 的重复 dispatch 超时不会
 消耗 attempt，仍可继续回退。Runner 已明确写成 FAILED 的 Task 不再自动重试；需要再次执行时由用户
-重新触发，生成新的 Task。
+重新触发，生成新的 Task。已接受取消的任务在死节点救援或 Worker 启动恢复时直接进入 CANCELED，
+不会消耗新的 attempt。
 
 #### 4. TaskCleanupLoop（默认每 10 分钟）
 
@@ -294,19 +296,37 @@ Worker 收到 `POST /internal/execute` 后：
    - DiagnosisRecord 优先使用 Trace 精确对象时间；无法提取时回退本次 Task 的业务时间
    - Selector target metadata在Executor返回后统一写入；旧exp_ver_id等历史字段按保存事实读取
    - 已明确评判为无问题才按 GOOD 处理；SigNoz 诊断器局部输入无效可由 pre_evaluate skip
-   - Runner 不在逐 Trace 路径查询 Task 状态或 worker/attempt 所有权；旧 attempt 仍可写物理记录
+   - Runner 在批次、预评估及样本边界读取取消标记；已经开始的旧 attempt 仍可写物理记录
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
 7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
    从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING Task 接受取消请求。Runner 在启动批次、样本和 Judge 请求前检查取消标记；
+   已接受的请求由 Worker 在清理资源后写入 CANCELED，或由恢复流程直接终结。
 
-9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
-   fence 成功的 attempt 才上报全局终态 TaskStats。
+9. CAS: RUNNING → SUCCEEDED（或 FAILED），仅允许取消尚未被接受且 worker/attempt/status
+   匹配时写入完整 OB Stats。只有成功写入终态的 attempt 才会上报对应 TaskStats。
 ```
+
+### Cooperative cancellation
+
+A stop request for a running Task persists `cancel_requested_at` while its status remains
+`running`. Each Worker checks the timestamp at batch and sample boundaries and before admitting
+each Judge attempt, including retries and attribution. When the Worker observes the timestamp,
+it stops admitting work. An HTTP attempt already admitted can complete under its existing network
+timeouts. An unsuccessful response cannot start another retry after acknowledgment. Work already
+running in an Executor, including a sandbox, is allowed to finish under its existing limits.
+The Runner waits for the current sample's submitted work to drain and closes its Executors and their
+HTTP clients in `finally` before it finalizes cancellation.
+
+The Task's finish CAS sets `status=canceled` and `finished_at` using its Worker and attempt fence.
+If the Worker disappears, rescue can finalize the same Task. Once cancellation is accepted,
+normal completion and recovery to `pending` are fenced out. Canceled runs do not publish
+terminal quality snapshots. Completed Judge observations stay available through the bounded request
+ledger or the rolling usage counters for unbounded executions. Unknown usage stays null, and any
+known partial totals remain available.
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。

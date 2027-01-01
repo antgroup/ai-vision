@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from datetime import datetime
 
 from sqlalchemy import case, delete, func, select, update
@@ -5,6 +6,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agentlens.domain.enums import TaskStatus
+from agentlens.domain.judge_usage import RecordedJudgeUsage
 from agentlens.domain.task import Task
 from agentlens.domain.task_stats import TaskStats
 from agentlens.infra.ob.models import TaskModel
@@ -29,6 +31,8 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        judge_usage=m.judge_usage,
+        cancel_requested_at=m.cancel_requested_at,
     )
 
 
@@ -61,6 +65,8 @@ class TaskTable:
             stats=t.stats,
             execution_snapshot=t.execution_snapshot,
             judge_request_ledger=t.judge_request_ledger,
+            judge_usage=t.judge_usage,
+            cancel_requested_at=t.cancel_requested_at,
             gmt_create=now,
             gmt_modified=now,
             creator=t.creator,
@@ -287,6 +293,7 @@ class TaskTable:
                 TaskModel.uuid == uuid,
                 TaskModel.worker == worker,
                 TaskModel.status == TaskStatus.RUNNING.value,
+                TaskModel.cancel_requested_at.is_(None),
                 TaskModel.attempt == attempt,
             )
             .values(
@@ -324,6 +331,7 @@ class TaskTable:
                 TaskModel.worker == worker,
                 TaskModel.attempt == attempt,
                 TaskModel.status == TaskStatus.RUNNING.value,
+                TaskModel.cancel_requested_at.is_(None),
             )
             .values(**values)
         )
@@ -356,6 +364,7 @@ class TaskTable:
                 TaskModel.worker == worker,
                 TaskModel.attempt == attempt,
                 TaskModel.status == TaskStatus.RUNNING.value,
+                TaskModel.cancel_requested_at.is_(None),
             )
             .values(**values)
         )
@@ -411,6 +420,7 @@ class TaskTable:
             .where(
                 TaskModel.worker == worker,
                 TaskModel.status.in_([TaskStatus.RUNNING.value, TaskStatus.DISPATCHED.value]),
+                TaskModel.cancel_requested_at.is_(None),
                 TaskModel.attempt >= max_task_attempts,
             )
             .values(
@@ -426,6 +436,7 @@ class TaskTable:
             .where(
                 TaskModel.worker == worker,
                 TaskModel.status.in_([TaskStatus.RUNNING.value, TaskStatus.DISPATCHED.value]),
+                TaskModel.cancel_requested_at.is_(None),
                 TaskModel.attempt < max_task_attempts,
             )
             .values(
@@ -436,21 +447,89 @@ class TaskTable:
                 gmt_modified=now,
             )
         )
+        self.finalize_cancellation(worker, commit=False)
         self.s.commit()
         return rescued.rowcount, failed.rowcount
 
-    def cas_cancel(self, uuid: str) -> bool:
-        """status ∈ {PENDING, DISPATCHED} → CANCELED."""
+    def cancellation_requested(self, uuid: str) -> bool:
+        return (
+            self.s.scalar(select(TaskModel.cancel_requested_at).where(TaskModel.uuid == uuid))
+            is not None
+        )
+
+    def record_judge_usage(self, uuid: str, usage: dict) -> None:
+        # Observations can arrive after rescue. Keep them independent of attempt ownership.
+        row = self.s.scalar(
+            select(TaskModel)
+            .where(TaskModel.uuid == uuid)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+        if row is not None:
+            row.judge_usage = asdict(RecordedJudgeUsage.record(row.judge_usage, usage))
+            self.s.commit()
+
+    def finalize_cancellation(
+        self,
+        worker: str,
+        *,
+        uuid: str | None = None,
+        attempt: int | None = None,
+        commit: bool = True,
+    ) -> bool:
         now = datetime.now()
-        allowed = (TaskStatus.PENDING, TaskStatus.DISPATCHED)
-        r = self.s.execute(
-            update(TaskModel)
-            .where(TaskModel.uuid == uuid, TaskModel.status.in_([s.value for s in allowed]))
-            .values(
+        stmt = update(TaskModel).where(
+            TaskModel.worker == worker,
+            TaskModel.status == TaskStatus.RUNNING.value,
+            TaskModel.cancel_requested_at.is_not(None),
+        )
+        if uuid is not None:
+            stmt = stmt.where(TaskModel.uuid == uuid, TaskModel.attempt == attempt)
+        result = self.s.execute(
+            stmt.values(
                 status=TaskStatus.CANCELED.value,
                 finished_at=now,
                 msg=_append_expr("canceled"),
                 gmt_modified=now,
+            )
+        )
+        if commit:
+            self.s.commit()
+        return result.rowcount > 0
+
+    def cas_cancel(self, uuid: str) -> bool:
+        """Cancel queued Tasks or record a running Task's stop request atomically."""
+        now = datetime.now()
+        running = TaskModel.status == TaskStatus.RUNNING.value
+        r = self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.cancel_requested_at.is_(None),
+                TaskModel.status.in_(
+                    [
+                        TaskStatus.PENDING.value,
+                        TaskStatus.DISPATCHED.value,
+                        TaskStatus.RUNNING.value,
+                    ]
+                ),
+            )
+            # MySQL evaluates SET clauses left to right. Read the old status first.
+            .ordered_values(
+                (TaskModel.finished_at, case((running, TaskModel.finished_at), else_=now)),
+                (
+                    TaskModel.msg,
+                    case(
+                        (running, _append_expr("cancellation requested")),
+                        else_=_append_expr("canceled"),
+                    ),
+                ),
+                (
+                    TaskModel.status,
+                    case((running, TaskStatus.RUNNING.value), else_=TaskStatus.CANCELED.value),
+                ),
+                (TaskModel.cancel_requested_at, now),
+                (TaskModel.gmt_modified, now),
             )
         )
         self.s.commit()

@@ -85,6 +85,18 @@ test("trace diagnosis localizes known specialist defaults while preserving renam
   }
 })
 
+test("task cancellation acceptance and terminal labels differ in every locale", () => {
+  for (const language of ["en-US", "zh-CN", "ja-JP"]) {
+    const { taskStatus, task } = resource(language).diagnose.job
+    assert.ok(taskStatus.canceling, language)
+    assert.ok(taskStatus.canceled, language)
+    assert.ok(task.cancelRequested, language)
+    assert.notEqual(taskStatus.canceling, taskStatus.running, language)
+    assert.notEqual(taskStatus.canceling, taskStatus.canceled, language)
+    assert.notEqual(task.cancelRequested, task.cancelSuccess, language)
+  }
+})
+
 function resource(locale: string) {
   const path = resolve(sourceRoot, "i18n/locales", `${locale}.json`)
   const source = readFileSync(path, "utf8")

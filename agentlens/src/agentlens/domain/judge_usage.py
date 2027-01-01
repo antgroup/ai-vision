@@ -80,3 +80,35 @@ def judge_request_summary(ledger: dict | None) -> JudgeRequestSummary:
         known_token_totals=known_totals,
         **aggregate,
     )
+
+
+@dataclass(frozen=True)
+class RecordedJudgeUsage:
+    """Usage coverage for observed requests without a reservation budget."""
+
+    attempts: int
+    input_tokens: int | None
+    output_tokens: int | None
+    total_tokens: int | None
+    usage_known_attempts: dict[str, int]
+    known_token_totals: dict[str, int]
+
+    @classmethod
+    def record(cls, previous: dict | None, usage: dict) -> RecordedJudgeUsage:
+        previous = previous or {}
+        attempts = previous.get("attempts", 0) + 1
+        counts, totals, aggregate = {}, {}, {}
+        for key in ("input_tokens", "output_tokens", "total_tokens"):
+            value = usage.get(key)
+            counts[key] = previous.get("usage_known_attempts", {}).get(key, 0)
+            totals[key] = previous.get("known_token_totals", {}).get(key, 0)
+            if value is not None:
+                counts[key] += 1
+                totals[key] += value
+            aggregate[key] = totals[key] if counts[key] == attempts else None
+        return cls(
+            attempts=attempts,
+            usage_known_attempts=counts,
+            known_token_totals=totals,
+            **aggregate,
+        )

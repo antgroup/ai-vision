@@ -351,6 +351,7 @@ export function toTaskRecord(dto: TaskDTO): TaskRecord {
     uuid: dto.uuid,
     jobUuid: dto.job_uuid,
     status: dto.status,
+    cancelRequestedAt: dto.cancel_requested_at,
     quickRun: dto.quick_run,
     judgeRequestSummary: dto.judge_request_summary,
     judgeRequestSummaryState: dto.judge_request_summary_state,

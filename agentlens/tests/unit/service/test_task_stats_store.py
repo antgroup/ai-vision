@@ -1,4 +1,5 @@
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta
 
 import pytest
@@ -147,6 +148,16 @@ def test_bad_row_does_not_hide_other_logical_snapshot():
     snapshots = store.query_succeeded(job_uuid="j-1")
 
     assert [snapshot.task_uuid for snapshot in snapshots] == ["t-good"]
+
+
+def test_canceled_evaluation_does_not_replace_successful_quality_batch():
+    store, _ = _store()
+    period = datetime.now() - timedelta(minutes=5)
+    store.write_snapshot(_snapshot("completed", period=period, end_time=period))
+    store.write_snapshot(replace(_snapshot("canceled", period=period), status="canceled"))
+
+    assert [row.task_uuid for row in store.query_succeeded(job_uuid="j-1")] == ["completed"]
+    assert store.query_succeeded(job_uuid="j-1", task_uuid="canceled") == []
 
 
 def test_latest_successful_task_replaces_same_business_window():

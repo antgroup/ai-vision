@@ -1535,6 +1535,7 @@
         "disabled": "已停用"
       },
       "taskStatus": {
+        "canceling": "正在取消",
         "pending": "排队中",
         "dispatched": "已派单",
         "running": "执行中",
@@ -1586,6 +1587,7 @@
         "attempt": "尝试次数",
         "msg": "消息",
         "cancel": "取消执行",
+        "cancelRequested": "已提交取消请求",
         "cancelSuccess": "已取消执行",
         "delete": "删除执行记录",
         "deleteTitle": "确认删除执行记录",

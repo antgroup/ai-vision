@@ -14,11 +14,13 @@ import json
 import math
 import re
 import time
+from collections.abc import Callable
 from typing import Any
 
 import httpx
 
 from agentlens.domain.enums import ModelConnectionTestError
+from agentlens.domain.errors import TaskCancellationRequested
 from agentlens.domain.llm_options import llm_generation_options
 from agentlens.infra.llm_judge.attempts import (
     AttemptAuditError,
@@ -417,6 +419,8 @@ class LLMJudge:
         *,
         image_urls: list[str] | None = None,
         attempts: AttemptHooks | None = None,
+        before_attempt: Callable[[], None] | None = None,
+        observe_attempt: Callable[[AttemptObservation], None] | None = None,
         system_prompt: str | None = None,
         attribution: bool = False,
         logprobs: bool | None = None,
@@ -465,12 +469,14 @@ class LLMJudge:
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
         for attempt in range(retry_count + 1):
+            if before_attempt is not None:
+                before_attempt()
             ticket = None
             if attempts is not None:
                 try:
                     ticket = attempts.claim()
                     attempts.dispatch(ticket)
-                except AttemptRefused:
+                except (AttemptRefused, TaskCancellationRequested):
                     raise
                 except Exception:
                     raise AttemptAuditError("request permission persistence failed") from None
@@ -542,6 +548,8 @@ class LLMJudge:
                     "response", status_code, failure_kind or None, usage, error_code, output_limit
                 )
             observations.append(observation.to_dict())
+            if observe_attempt is not None:
+                observe_attempt(observation)
             if attempts is not None:
                 try:
                     attempts.finish(ticket, observation)
@@ -555,6 +563,8 @@ class LLMJudge:
             if stop_retry:
                 break
             if attempt < retry_count:
+                if before_attempt is not None:
+                    before_attempt()
                 time.sleep(self.backoff_sec * (attempt + 1))
         log_fields: dict[str, Any] = {
             "err": last_err,

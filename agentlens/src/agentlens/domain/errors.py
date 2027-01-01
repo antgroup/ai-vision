@@ -18,3 +18,7 @@ class InvalidTimeRange(DomainError): ...
 
 
 class ExternalUnavailable(DomainError): ...  # SigNoz / 下游 HTTP 失败
+
+
+class TaskCancellationRequested(Exception):
+    """Cooperative stop at a sample or Judge attempt boundary."""

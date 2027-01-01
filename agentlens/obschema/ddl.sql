@@ -99,6 +99,8 @@ CREATE TABLE `agentlens_task` (
   `attempt` int(11) NOT NULL DEFAULT 0 COMMENT '已执行次数',
   `msg` text COLLATE utf8mb4_unicode_ci NOT NULL COMMENT '执行日志',
   `execution_snapshot` json DEFAULT NULL COMMENT '冻结有效执行定义，不含运行时凭证',
+  `cancel_requested_at` datetime DEFAULT NULL,
+  `judge_usage` json DEFAULT NULL,
   `judge_request_ledger` json DEFAULT NULL COMMENT '有界请求认领与响应usage，不含请求正文',
   `stats` json DEFAULT NULL COMMENT '一次触发统计: {source,diagnosers}，诊断器下按 metric 分组计数',
   `gmt_create` timestamp NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',

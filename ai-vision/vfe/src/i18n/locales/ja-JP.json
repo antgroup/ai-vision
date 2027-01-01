@@ -1519,6 +1519,7 @@
         "disabled": "無効"
       },
       "taskStatus": {
+        "canceling": "キャンセル中",
         "pending": "待機中",
         "dispatched": "割り当て済み",
         "running": "実行中",
@@ -1571,6 +1572,7 @@
         "cancel": "タスクをキャンセル",
         "delete": "タスクを削除",
         "msg": "メッセージ",
+        "cancelRequested": "キャンセルをリクエストしました",
         "cancelSuccess": "タスクをキャンセルしました",
         "deleteTitle": "タスクの削除を確認",
         "deleteIrreversible": "この操作は元に戻せません。関連する実行記録と診断結果を表示できなくなります。",

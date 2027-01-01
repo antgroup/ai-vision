@@ -18,7 +18,12 @@ from agentlens.domain.diagnosis_record import DiagnosisResult, Execution, Metric
 from agentlens.domain.llm_options import llm_runtime_options
 from agentlens.domain.metric_definition import MetricDefinition, metric_definitions
 from agentlens.infra.llm_judge import JudgeUnavailable, LLMJudge
-from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptHooks, AttemptRefused
+from agentlens.infra.llm_judge.attempts import (
+    AttemptAuditError,
+    AttemptHooks,
+    AttemptObservation,
+    AttemptRefused,
+)
 from agentlens.service.datasource.projection import Projection
 from agentlens.service.datasource.projection.expressions import (
     FanOutResult,
@@ -194,18 +199,16 @@ def prepare_llm_input(
 
 
 def judge_prepared_input(
-    judge: LLMJudge, prepared: PreparedLlmInput, *, attempts: AttemptHooks | None = None
+    judge: LLMJudge, prepared: PreparedLlmInput, **request_options: Any
 ) -> dict[str, Any]:
     """Call Judge without changing the legacy pure-text method shape."""
-    kwargs = {}
+    kwargs = dict(request_options)
     if prepared.system_prompt:
         kwargs["system_prompt"] = prepared.system_prompt
     if prepared.logprobs is not None:
         kwargs["logprobs"] = prepared.logprobs
     if prepared.image_urls:
         kwargs["image_urls"] = prepared.image_urls
-    if attempts is not None:
-        kwargs["attempts"] = attempts
     return judge.judge(prepared.rendered_prompt, **kwargs)
 
 
@@ -216,6 +219,8 @@ class LlmMetricExecutor(Executor):
         super().__init__(spec)
         self._judge: LLMJudge | None = judge
         self.attempt_hooks_for: Callable[[str], AttemptHooks] | None = None
+        self.before_attempt: Callable[[], None] | None = None
+        self.observe_attempt: Callable[[AttemptObservation], None] | None = None
 
     def _judge_client(self) -> LLMJudge:
         if self._judge is None:
@@ -255,14 +260,21 @@ class LlmMetricExecutor(Executor):
         execution_evidence = prepared.execution_evidence
         try:
             hooks = self.attempt_hooks_for(trace.trace_id) if self.attempt_hooks_for else None
-            output = judge_prepared_input(self._judge_client(), prepared, attempts=hooks)
+            request_options = {}
+            if hooks is not None:
+                request_options["attempts"] = hooks
+            if self.before_attempt is not None:
+                request_options["before_attempt"] = self.before_attempt
+            if self.observe_attempt is not None:
+                request_options["observe_attempt"] = self.observe_attempt
+            output = judge_prepared_input(self._judge_client(), prepared, **request_options)
             if "judge_requests" in output:
                 execution_evidence["judge_requests"] = output["judge_requests"]
             metrics = self._parse_judge_output(output, definitions)
             if "label_probability" in output:
                 execution_evidence["label_probability"] = output["label_probability"]
             if self.spec.get("classification_enabled") is True:
-                self._classify(trace, metrics, hooks, execution_evidence)
+                self._classify(trace, metrics, request_options, execution_evidence)
         except AttemptRefused as exc:
             if exc.historical_attempts == 0:
                 raise ApplicabilitySkipped("budget_exhausted: no request reservation") from exc
@@ -290,7 +302,7 @@ class LlmMetricExecutor(Executor):
         )
 
     def _classify(
-        self, trace: Trace, metrics: list[Metric], hooks: AttemptHooks | None, evidence: dict
+        self, trace: Trace, metrics: list[Metric], request_options: dict, evidence: dict
     ) -> None:
         bad = [item for item in metrics if item.verdict.value == "bad"]
         if not bad:
@@ -320,7 +332,7 @@ class LlmMetricExecutor(Executor):
                 prompt,
                 system_prompt=_render_prompt(system, inputs),
                 attribution=True,
-                attempts=hooks,
+                **request_options,
             )
             entries = output["classifications"]
             if "judge_requests" in output:

@@ -1540,6 +1540,7 @@
         "disabled": "Disabled"
       },
       "taskStatus": {
+        "canceling": "Canceling",
         "pending": "Queued",
         "dispatched": "Dispatched",
         "running": "Running",
@@ -1592,6 +1593,7 @@
         "cancel": "Cancel Task",
         "delete": "Delete Task",
         "msg": "Message",
+        "cancelRequested": "Cancellation requested",
         "cancelSuccess": "Task canceled",
         "deleteTitle": "Delete Task",
         "deleteIrreversible": "This action cannot be undone. The execution record and diagnosis results will no longer be available.",
