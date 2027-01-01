@@ -144,7 +144,8 @@ export function isTimeRangeShorterThan24Hours(
 
 export function getPresetTimeWindow(
   range: string,
-  now = new Date()
+  now = new Date(),
+  options?: { exclusiveYesterdayEnd?: boolean }
 ): { from: string; to: string } {
   if (range === MONTH_TIME_RANGE_OPTION.value) {
     const from = new Date(now.getFullYear(), now.getMonth(), 1)
@@ -161,7 +162,9 @@ export function getPresetTimeWindow(
   if (range === "yesterday") {
     const from = new Date(now)
     from.setDate(from.getDate() - 1)
-    const to = endOfLocalDay(from)
+    const to = options?.exclusiveYesterdayEnd
+      ? startOfLocalDay(now)
+      : endOfLocalDay(from)
     return { from: startOfLocalDay(from).toISOString(), to: to.toISOString() }
   }
 
@@ -183,6 +186,10 @@ export function getPresetTimeWindow(
     from: from.toISOString(),
     to: to.toISOString(),
   }
+}
+
+export function getTracePresetTimeWindow(range: string, now = new Date()) {
+  return getPresetTimeWindow(range, now, { exclusiveYesterdayEnd: true })
 }
 
 export function getTimeRangeLabelKey(range: string): string | undefined {
