@@ -252,10 +252,15 @@ test("returning users can open the scenario picker from the phone-sized header",
   await expect(trigger).toBeVisible()
   await trigger.click()
   const picker = page.getByRole("dialog", { name: text("demo.entry") })
-  await expect(picker.getByRole("radio")).toHaveCount(9)
+  await expect(picker.getByRole("radio")).toHaveCount(10)
   await expect(
     picker.getByRole("radio", { name: text("demo.scenarios.guided.title") })
   ).toBeChecked()
+  await expect(
+    picker.getByRole("radio", {
+      name: text("demo.scenarios.pilotCapture.title"),
+    })
+  ).not.toBeChecked()
   const memoryTitle = text("demo.scenarios.memory.title")
   await picker.getByText(memoryTitle, { exact: true }).click()
   await expect(picker.getByRole("radio", { name: memoryTitle })).toBeChecked()
@@ -1887,7 +1892,15 @@ for (const language of ["zh-CN", "en-US", "ja-JP"] as const) {
       .getByRole("button", { name: text("demo.headerEntry"), exact: true })
       .click()
     const picker = page.getByRole("dialog", { name: text("demo.entry") })
-    await expect(picker.getByRole("radio")).toHaveCount(9)
+    await expect(picker.getByRole("radio")).toHaveCount(10)
+    await expect(
+      picker.getByRole("radio", { name: text("demo.scenarios.guided.title") })
+    ).toBeChecked()
+    await expect(
+      picker.getByRole("radio", {
+        name: text("demo.scenarios.pilotCapture.title"),
+      })
+    ).not.toBeChecked()
     for (const width of [320, 390, 640, 768, 1440]) {
       await page.setViewportSize({ width, height: 900 })
       const metrics = await picker.evaluate((dialog) => {
