@@ -367,3 +367,104 @@ Implemented under the current user authorization after review of this decision. 
 limited to record time predicates, proxy defaults and the fixed-Task frontend request. No artificial
 wide dates, collector limits, TaskStats semantics or source Trace data are changed. Targeted tests
 first reproduced the implicit-window and overwritten-endpoint failures, then passed after the fix.
+
+## diagnosis-record-query-contract@20261231-1817
+
+**Page across all retained logical records**
+
+```yaml
+record_id: diagnosis-record/query-contract@20261231-1817
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2026-12-31T18:17+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - diagnosis-record/query-contract@20261028-1518
+related_records:
+  - diagnosis-record/verdict-derivation@20260823-1933
+  - metric-result/evidence@20260823-1933
+  - executor/result-parsing@20260823-1933
+affected_objects:
+  - http-api
+  - security
+  - trace-retrieval
+canonical_doc: docs/api.md
+```
+
+### Background
+
+A physical limit before deduplication can hide records or show superseded review states.
+Appending reviews makes the same number of logical records consume more of that limit.
+
+### Decision
+
+- Record queries require one or more Job UUIDs. A nonempty `task_uuid` with both `start_time` and
+  `end_time` omitted selects that batch without an implicit object-time or write-period predicate.
+  Django forwards this request without injecting dates. The fixed-Task UI omits its global time filter.
+- Other record queries retain the seven-day default start and current-time default end. Explicit
+  endpoints are preserved, including requests supplying only one endpoint. The effective half-open
+  interval filters `attributes.target_created_at`; its start also bounds the write `period`, whose
+  upper bound remains now to include delayed writes and feedback. An empty Task ID does not opt out.
+- List reads filter verdict before selecting the highest attempt and newest feedback version per
+  logical record UUID. Lists read promoted fields and the same physical row's `record.body`, validate
+  record identity before projecting its frozen definition, then sort the filtered logical records globally.
+  Apply review status only to the selected version. Count all matches, even for an empty page.
+  Read a bounded number of physical versions per query in ascending UUID order, with the largest
+  numeric attempt and newest write time first within each UUID. Resolve ties before the limit by
+  descending review timestamp (missing or empty last), then prefer a non-pending status, then
+  compare status names in descending order. This fallback stabilizes review state even for legacy
+  records without a review timestamp. It cannot reconstruct the actual order of simultaneous
+  reviews. Continue strictly after the last
+  UUID, including when older versions of that UUID would cross a batch boundary.
+  Break sort ties by ascending UUID and put missing timestamps last in either direction.
+  Batches can observe later commits for UUIDs ahead of the cursor. Earlier UUIDs are reconsidered
+  on the next HTTP request. A sequence of requests does not pin a snapshot. Lists expose compact fields, not Trace, Prompt, spec or private policy.
+- Lists and details expose `space_uuid` and an allowlisted `diagnoser_definition`. A definition requires
+  Record snapshot schema 3, score `lightweight-v1`, matching UUID/version, and bounded public fields.
+  Invalid or mismatched bodies have no definition; current catalog data cannot replace it.
+- Django may use a Record's valid frozen definition only after a non-Quick Task context has expired and
+  Record Space, Job Space/Agent and user permissions are rechecked. It marks `definition_source` as
+  `record_snapshot`. Quick receipt expiry, permission denial and cross-scope requests remain denied;
+  missing frozen definitions remain unsupported. Frontend names and metric labels accept this source
+  without recomputing historic values, quality or feedback.
+- New bodies store `execution`, `metrics`, `trace_snapshot`, feedback and non-derived metadata.
+  Verdict and summary are derived at write time for promoted fields and at detail read time from the
+  body; detail reads do not validate those derived fields against promoted values. Removed score,
+  threshold, raw value, passed, confidence and top-level evidence fields are not restored.
+- The existing temporary legacy-body adapter remains: when `metrics` and `execution` are both absent,
+  old `results` become good/bad/failed Metrics, preserving reasons and Metric evidence. An all-failed
+  legacy result produces `legacy_execution_failed`; otherwise Execution succeeds, retaining local
+  failed Metrics. Old top-level evidence becomes execution evidence. Feedback writes the new body.
+  Remove this adapter only after the old production records have expired, not solely by calendar date.
+- Feedback supports `pending`, `confirmed`, `falsePositive`, `skipped` and `cannotJudge`; its optional
+  body field is `remark`. Owner filtering remains exact and optional, experiment tokens use OR
+  semantics, and the existing model, category and keyword filters remain available.
+
+### Unchanged
+
+AgentLens does not authorize end users via Space/Agent query parameters; Django must enforce the
+existing boundary before forwarding. TaskStats remains independent of record queries. Record writes,
+retention, detail lookups, verdict derivation, frozen definitions and feedback semantics do not change.
+
+### Impact and risks
+
+Processing all candidates costs more reads for broad filters. Each query has a fixed row budget.
+The application retains a batch and at most offset plus limit compact results between batches.
+Deep offsets are more expensive than the first page.
+
+### Alternatives
+
+Raising the cap only moves the error. Physical offsets can split versions across pages and drift
+when concurrent reviews append rows. Pushing every filter into SQL would also need to reproduce
+legacy snapshot validation, timezone normalization and Unicode matching for each dialect.
+
+### Validation
+
+Traverse 60,000 IDs with 40,000 reviews across Jobs. Compare the order and totals with an
+independent reference. Check tied and absent times, a hot UUID spanning multiple batches,
+tenant predicates, missing optional columns, empty pages and pending-to-confirmed transitions.
+
+### Implementation notes
+
+Proposed for review with issue #675. No schema migration or new HTTP parameters are required.

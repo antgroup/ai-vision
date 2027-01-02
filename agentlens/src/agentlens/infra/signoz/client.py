@@ -102,7 +102,22 @@ class InMemorySignozClient:
             result = [
                 {"trace_id": key} for key in dict.fromkeys(row.get("trace_id") for row in result)
             ]
-        if "ORDER BY attributes.attempt DESC, end_time_unix_nano DESC" in order_sql:
+        if "ORDER BY attributes.uuid ASC, CAST(attributes.attempt AS SIGNED) DESC" in order_sql:
+            after = (parameters or {}).get("after_uuid")
+            if after is not None:
+                result = [r for r in result if str(r["attributes.uuid"]) > after]
+            result.sort(
+                key=lambda r: (
+                    int(r.get("attributes.attempt") or 0),
+                    str(r.get("period") or ""),
+                    str(r.get("attributes.reviewed_at") or ""),
+                    r.get("attributes.review_status") != "pending",
+                    str(r.get("attributes.review_status") or ""),
+                ),
+                reverse=True,
+            )
+            result.sort(key=lambda r: str(r["attributes.uuid"]))
+        elif "ORDER BY attributes.attempt DESC, end_time_unix_nano DESC" in order_sql:
             result.sort(
                 key=lambda row: (
                     int(row.get("attributes.attempt") or 0),
