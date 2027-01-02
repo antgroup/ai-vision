@@ -6927,6 +6927,23 @@
     "callList_one": "调用列表（{{count}}）",
     "callList_other": "调用列表（{{count}}）"
   },
+  "architectureInsights": {
+    "title": "架构洞察",
+    "limit": "选择 3 至 5 条轨迹查看架构洞察",
+    "coverage": "已读取 {{loaded}}/{{total}} 条轨迹",
+    "baseline": "基准轨迹",
+    "chooseBaseline": "基准轨迹不可用，请重新选择。",
+    "sceneMismatch": "所选轨迹的场景不同，请选择同一场景的轨迹。",
+    "empty": "没有找到 MCP 调用。",
+    "path": "MCP 服务与工具",
+    "total": "总调用数",
+    "unavailable": "不可用",
+    "newService": "新增服务",
+    "newTool": "新增工具",
+    "missingService": "缺少服务",
+    "missingTool": "缺少工具",
+    "source": "轨迹 {{letter}} 中 {{path}} 的调用（{{calls}} 次）"
+  },
   "traceCompare": {
     "needTwoTraces": "勾选恰好 2 条轨迹后可对比",
     "compare": "对比",
