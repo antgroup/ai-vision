@@ -50,3 +50,53 @@ canonical_doc: docs/scheduling.md
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+## scheduler-task-recovery@20270101-0647
+
+**Preserve the last committed batch through bounded rescue**
+
+```yaml
+record_id: scheduler/task-recovery@20270101-0647
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2027-01-01T06:47+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - scheduler/task-recovery@20260823-0234
+related_records:
+  - task/lifecycle@20270101-0647
+  - task-runner/execution-pipeline@20270101-0647
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+Losing a Worker should preserve committed progress while still consuming an attempt.
+
+### Decision
+
+Rescue timed-out dispatches, RUNNING tasks on dead Workers and local orphans at startup. Match the observed attempt when reclaiming dead owners. Below the attempt limit, clear ownership and terminal statistics, preserve the schedule and recovery point and return to PENDING. Only the next Runner validates progress. At the limit, finish as FAILED and clear temporary statistics and progress.
+
+### Unchanged
+
+The default limit remains two starts. Do not retry terminal failures or actively terminate the old process.
+
+### Impact and risks
+
+A rescue may still overlap the previous attempt. Recovery-point and terminal comparisons protect the task.
+
+### Alternatives
+
+Creating another task would lose the existing record identities and attempt limit.
+
+### Validation
+
+Exercise dispatch timeout, dead-worker and restart recovery, including reuse of the same Worker identity.
+
+### Implementation notes
+
+Deploy compatible Workers before allowing tasks with checkpoints to be recovered.

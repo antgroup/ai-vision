@@ -424,6 +424,7 @@ def _retire_task(task: TaskModel) -> None:
         snapshot.pop(key, None)
     snapshot["source_data_deleted"] = True
     task.execution_snapshot = snapshot
+    task.evaluation_checkpoint = None
     task.stats = None
     task.msg = "source data deleted"
 

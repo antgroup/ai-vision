@@ -298,6 +298,53 @@ class TaskTable:
         )
         self.s.commit()
 
+    def evaluation_checkpoint(self, uuid: str) -> dict | None:
+        return self.s.scalar(select(TaskModel.evaluation_checkpoint).where(TaskModel.uuid == uuid))
+
+    def commit_checkpoint(
+        self, task: Task, *, worker: str, previous: dict | None, checkpoint: dict
+    ) -> bool:
+        """Compare the previous point under the same fence as terminal publication."""
+        prior = previous["data"] if previous else None
+        data = checkpoint["data"]
+        batches = data["batches"]
+        if (
+            not batches
+            or batches[-1]["attempt"] != task.attempt
+            or batches[:-1] != (prior["batches"] if prior else [])
+            or (prior and prior["binding"] != data["binding"])
+        ):
+            return False
+        require_current_trace_writers(self.s)
+        row = self.s.execute(
+            select(
+                TaskModel.id,
+                TaskModel.execution_snapshot,
+                TaskModel.evaluation_checkpoint,
+            )
+            .where(
+                TaskModel.uuid == task.uuid,
+                TaskModel.job_uuid == task.job_uuid,
+                TaskModel.worker == worker,
+                TaskModel.attempt == task.attempt,
+                TaskModel.status == TaskStatus.RUNNING.value,
+            )
+            .with_for_update()
+        ).one_or_none()
+        if row is None or row.evaluation_checkpoint != previous:
+            self.s.rollback()
+            return False
+        if row.execution_snapshot != task.execution_snapshot:
+            self.s.rollback()
+            raise ValueError("execution snapshot changed during checkpoint")
+        self.s.execute(
+            update(TaskModel)
+            .where(TaskModel.id == row.id)
+            .values(evaluation_checkpoint=checkpoint, gmt_modified=datetime.now())
+        )
+        self.s.commit()
+        return True
+
     def mark_succeeded(
         self,
         uuid: str,
@@ -311,6 +358,7 @@ class TaskTable:
         now = datetime.now()
         values = {
             "status": TaskStatus.SUCCEEDED.value,
+            "evaluation_checkpoint": None,
             "finished_at": now,
             "msg": _append_expr(f"succeeded {msg_append}".strip()),
             "gmt_modified": now,
@@ -343,6 +391,7 @@ class TaskTable:
         now = datetime.now()
         values = {
             "status": TaskStatus.FAILED.value,
+            "evaluation_checkpoint": None,
             "finished_at": now,
             "msg": _append_expr(f"failed {msg_append}".strip()),
             "gmt_modified": now,
@@ -415,6 +464,7 @@ class TaskTable:
             )
             .values(
                 status=TaskStatus.FAILED.value,
+                evaluation_checkpoint=None,
                 finished_at=now,
                 stats=None,
                 msg=_append_expr("failed attempt limit reached: worker restarted"),
@@ -448,6 +498,7 @@ class TaskTable:
             .where(TaskModel.uuid == uuid, TaskModel.status.in_([s.value for s in allowed]))
             .values(
                 status=TaskStatus.CANCELED.value,
+                evaluation_checkpoint=None,
                 finished_at=now,
                 msg=_append_expr("canceled"),
                 gmt_modified=now,

@@ -988,6 +988,60 @@ class DiagnosisRecordStore:
         )
         return record.uuid
 
+    def checkpoint_records(
+        self, *, task_uuid: str, job_uuid: str, attempt: int, record_ids: list[str]
+    ) -> set[str]:
+        """Read only retained logical identities from a specific producing attempt."""
+        visible: set[str] = set()
+        for start in range(0, len(record_ids), 100):
+            batch = record_ids[start : start + 100]
+            params = {f"record_{i}": uuid for i, uuid in enumerate(batch)}
+            ids = ", ".join(f":{key}" for key in params)
+            params.update(task=task_uuid, job=job_uuid, producer=str(attempt))
+            where = [
+                *self._base_where(parameters=params),
+                f"{self._c('attributes.task_uuid')} = :task",
+                f"{self._c('attributes.job_uuid')} = :job",
+                f"{self.dialect.int_col('attributes.attempt')} = :producer",
+                f"{self._c('attributes.uuid')} IN ({ids})",
+            ]
+            selected = self.dialect.select_col("attributes.uuid")
+            sql = f"SELECT DISTINCT {selected} FROM {self.table} WHERE " + " AND ".join(where)
+            visible.update(
+                row["attributes.uuid"] for row in self.reader.query(sql, parameters=params)
+            )
+        return visible
+
+    def confirm_checkpoint_records(
+        self, *, task_uuid: str, job_uuid: str, attempt: int, record_ids: list[str]
+    ) -> None:
+        """Flush once per batch. Transport acceptance alone cannot justify skipping evaluation."""
+        if not record_ids:
+            return
+        self._flush_records()
+        expected = set(record_ids)
+        deadline = time.monotonic() + _RECORD_VISIBILITY_TIMEOUT_SECONDS
+        while (
+            self.checkpoint_records(
+                task_uuid=task_uuid, job_uuid=job_uuid, attempt=attempt, record_ids=record_ids
+            )
+            != expected
+        ):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise ExternalUnavailable("checkpoint records are not visible")
+            time.sleep(min(_RECORD_VISIBILITY_POLL_INTERVAL_SECONDS, remaining))
+
+    def _flush_records(self) -> None:
+        try:
+            flushed = self.writer.force_flush(
+                timeout_millis=_RECORD_VISIBILITY_FLUSH_TIMEOUT_MILLIS
+            )
+        except Exception as exc:
+            raise ExternalUnavailable("failed to flush diagnosis record") from exc
+        if not flushed:
+            raise ExternalUnavailable("failed to flush diagnosis record")
+
     def write_record_and_wait_visible(
         self,
         record: DiagnosisRecord,
@@ -1022,14 +1076,7 @@ class DiagnosisRecordStore:
         poll_interval_seconds: float,
     ) -> DiagnosisRecord | None:
         self.write_record(record, attempt=attempt)
-        try:
-            flushed = self.writer.force_flush(
-                timeout_millis=_RECORD_VISIBILITY_FLUSH_TIMEOUT_MILLIS
-            )
-        except Exception as exc:
-            raise ExternalUnavailable("failed to flush diagnosis record") from exc
-        if not flushed:
-            raise ExternalUnavailable("failed to flush diagnosis record")
+        self._flush_records()
 
         deadline = time.monotonic() + max(0.0, visibility_timeout_seconds)
         while True:

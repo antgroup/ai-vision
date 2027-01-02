@@ -48,6 +48,7 @@ Trace 语义投影、运行时事实和 Prompt 变量。本文件维护对象范
 | Task Runner → Projection | [task-runner/execution-pipeline@20260823-1933](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-1933) | Runner 统一收口 DiagnosisResult 与记录生命周期 |
 | Task Runner → Projection | [task-runner/execution-pipeline@20260902-1729](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260902-1729) | Runner 独立汇流诊断结果与局部跳过 |
 | Task Runner → Projection | [task-runner/execution-pipeline@20261009-1800](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261009-1800) | 从 Task 快照执行并维持结果、跳过与终态汇流 |
+| Task Runner → Projection | [task-runner/execution-pipeline@20270101-0647](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20270101-0647) | Resume verified deterministic rule batches |
 | Trace → Projection | [trace/raw-expression-resolution@20260823-0234](../trace/raw-expression-resolution.md#trace-raw-expression-resolution20260823-0234) | 按 source span 真实结构解析原始表达式 |
 | Trace → Projection | [trace/runtime-input@20260823-0234](../trace/runtime-input.md#trace-runtime-input20260823-0234) | 统一 Trace 运行时输入边界 |
 | Rule Diagnoser ↔ Projection | [diagnoser-rule/test-execution@20261009-1515](../diagnoser-rule/test-execution.md#diagnoser-rule-test-execution20261009-1515) | 最后修改后的真实验证结果 |
