@@ -977,6 +977,10 @@ references and release record on the saved settings. It checks ownership,
 ports, secrets, database volumes, metastore, image identities, service
 readiness and the version endpoint before accepting the deployment. All
 images must already be present. No pull runs during the upgrade.
+In particular, the saved `SIGNOZ_TRACE_DELETION_KEY` must match the live
+settings of the data backend, API and diagnosis service before downtime
+and again before CLI replacement. A mismatch identifies the component
+without reporting either value.
 
 If only CLI installation fails, correct the cause and repeat the same command.
 The retry rechecks the saved settings and running container identities and
@@ -1001,6 +1005,29 @@ The drill uses a temporary CLI and a generated instance. It records the
 source and target builds, ports, volumes, health, old and new Trace reads and
 service start times across an injected failure of the final CLI rename. It
 cleans up its own test deployment.
+
+#### Linux preflight evidence
+
+The following checks ran on an isolated Linux amd64 host with Docker
+29.10.1. The driver reported `docker-ce-offline-v1`. For each historical
+release, the four files above came from the same release and the three
+payload checksums matched its inventory. The permanent path was a private
+copy of the v0.7.1 CLI.
+
+```text
+Dry run with v0.7.1, v0.8.0 and v0.8.1 as target inputs
+  Each rejected: expected a matching upgrade-capable release from v0.9.0 onwards
+  Deployment workdir absent after rejection, permanent CLI unchanged
+v0.8.1 Docker inventory, checked separately through checkImages
+  signoz-ob, antcollector-gw, be, agentlens, fe: 5 matching digests
+  Controls with absent digests: 5 rejected
+  Full inventory: missing or incompatible local linux/amd64 image for oceanbase
+```
+
+The host lacked a matching upgrade-capable target bundle and the pinned
+OceanBase image. These checks cover rejection before downtime. The full
+drill above is still required to qualify Trace retention and unchanged
+service start times across a live CLI replacement retry.
 
 ### Choosing images and upgrading
 

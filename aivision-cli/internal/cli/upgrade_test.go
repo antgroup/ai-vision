@@ -339,15 +339,21 @@ func TestOfflineUpgradeRejectsDriftBeforeDeployment(t *testing.T) {
 }
 
 func TestOfflineUpgradeTraceHistoryStart(t *testing.T) {
-	const key = "AIVISION_NATIVE_TRACE_HISTORY_START"
-	const start = "2026-10-01T00:00:00Z"
-	const later = "2026-12-01T00:00:00Z"
+	checkUpgradeSetting(t, "AIVISION_NATIVE_TRACE_HISTORY_START", "be", "2026-10-01T00:00:00Z", "2026-12-01T00:00:00Z")
+}
+
+func TestOfflineUpgradeTraceDeletionKey(t *testing.T) {
+	checkUpgradeSetting(t, "SIGNOZ_TRACE_DELETION_KEY", "signoz-ob", "fixture-before", "fixture-after")
+}
+
+func checkUpgradeSetting(t *testing.T, key, component, start, later string) {
+	t.Helper()
 	for _, tc := range []struct {
 		name, saved, readback string
 	}{
 		{"matching", start, start},
-		{"changed saved start", later, start},
-		{"missing saved start", "", start},
+		{"changed saved value", later, start},
+		{"missing saved value", "", start},
 		{"changed on readback", start, later},
 		{"missing on readback", start, ""},
 	} {
@@ -389,7 +395,7 @@ func TestOfflineUpgradeTraceHistoryStart(t *testing.T) {
 				if (err != nil) != failed {
 					t.Errorf("dry=%t: expected rejection=%t, got %v", dry, failed, err)
 				}
-				if err != nil && (!strings.Contains(err.Error(), "mismatch for be") ||
+				if err != nil && (!strings.Contains(err.Error(), "mismatch for "+component) ||
 					strings.Contains(err.Error(), "private-setting") || strings.Contains(err.Error(), start) || strings.Contains(err.Error(), later)) {
 					t.Errorf("unexpected or unredacted error: %v", err)
 				}
@@ -408,7 +414,7 @@ func TestOfflineUpgradeTraceHistoryStart(t *testing.T) {
 					}
 				default:
 					if deployments != 1 || installs != 1 || record == nil || record.Phase != "completed" {
-						t.Error("matching history start did not complete the upgrade")
+						t.Error("matching setting did not complete the upgrade")
 					}
 				}
 			}
