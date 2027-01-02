@@ -25,6 +25,7 @@ from agentlens.infra.llm_judge.attempts import (
     AttemptHooks,
     AttemptObservation,
     AttemptRefused,
+    AttemptStopped,
     TokenUsage,
 )
 from agentlens.logging import get_logger
@@ -461,8 +462,9 @@ class LLMJudge:
         upstream_error: dict[str, str] = {}
         count = 0
         observations = []
+        bounded = attempts is not None and not getattr(attempts, "observation_only", False)
         retry_count = (
-            0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
+            0 if attribution else min(self.max_retries, 2) if bounded else self.max_retries
         )
         for attempt in range(retry_count + 1):
             ticket = None
@@ -470,7 +472,7 @@ class LLMJudge:
                 try:
                     ticket = attempts.claim()
                     attempts.dispatch(ticket)
-                except AttemptRefused:
+                except (AttemptRefused, AttemptStopped):
                     raise
                 except Exception:
                     raise AttemptAuditError("request permission persistence failed") from None

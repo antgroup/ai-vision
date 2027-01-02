@@ -167,7 +167,8 @@ DiagnosisRecord 不存入 AgentLens 业务表。Runner 生成记录后通过 Ant
 SigNoz 遥测库。pre_evaluate final 结果始终只进入 TaskStats；skip 不产生 Metric 或 DiagnosisRecord，只在
 TaskStats 中累计 `skipped`；`evaluate()` 结果由 Job
 `spec.save_badcase_only` 控制明细保存，缺省只保存 BAD，显式设为 `false` 时保存 GOOD、BAD、FAILED。
-该筛选发生在 TaskStats 累计之后。Runner 执行期间不查询 Task 状态或 attempt 所有权；Rescue 后旧
+该筛选发生在 TaskStats 累计之后。Runner 在下一输入及每次模型派发前检查[取消状态和所有权](scheduling.md#运行中取消)。
+已取消的 attempt 不发布 TaskStats。Rescue 后旧
 attempt 仍可写物理记录，查询按逻辑 UUID 选择最高 attempt、同 attempt 最新写入 `period`。Runner
 优先用 Trace 精确时间填写 `target_created_at`，缺失时回退 Task 的数据窗口中点；列表时间范围始终按该
 对象时间过滤，指定 `task_uuid` 时同时按批次和对象时间范围过滤。SigNoz 遥测库 查询另附加从对象时间范围

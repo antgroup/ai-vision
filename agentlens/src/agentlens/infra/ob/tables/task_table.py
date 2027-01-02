@@ -29,6 +29,7 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        cancel_requested_at=m.cancel_requested_at,
     )
 
 
@@ -61,6 +62,7 @@ class TaskTable:
             stats=t.stats,
             execution_snapshot=t.execution_snapshot,
             judge_request_ledger=t.judge_request_ledger,
+            cancel_requested_at=t.cancel_requested_at,
             gmt_create=now,
             gmt_modified=now,
             creator=t.creator,
@@ -241,7 +243,11 @@ class TaskTable:
     def cas_dispatch(self, uuid: str, worker: str) -> bool:
         r = self.s.execute(
             update(TaskModel)
-            .where(TaskModel.uuid == uuid, TaskModel.status == TaskStatus.PENDING.value)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.status == TaskStatus.PENDING.value,
+                TaskModel.cancel_requested_at.is_(None),
+            )
             .values(status=TaskStatus.DISPATCHED.value, worker=worker, gmt_modified=datetime.now())
         )
         self.s.commit()
@@ -256,6 +262,7 @@ class TaskTable:
                 TaskModel.uuid == uuid,
                 TaskModel.worker == worker,
                 TaskModel.status == TaskStatus.DISPATCHED.value,
+                TaskModel.cancel_requested_at.is_(None),
             )
             .values(
                 status=TaskStatus.RUNNING.value,
@@ -267,6 +274,22 @@ class TaskTable:
         )
         self.s.commit()
         return r.rowcount > 0
+
+    def can_continue(self, uuid: str, worker: str, attempt: int) -> bool:
+        """Use a short, fresh read, independent of the Runner's metadata transaction."""
+        with Session(self.s.get_bind()) as session:
+            return (
+                session.scalar(
+                    select(TaskModel.id).where(
+                        TaskModel.uuid == uuid,
+                        TaskModel.worker == worker,
+                        TaskModel.attempt == attempt,
+                        TaskModel.status == TaskStatus.RUNNING.value,
+                        TaskModel.cancel_requested_at.is_(None),
+                    )
+                )
+                is not None
+            )
 
     def defer_dispatched(self, uuid: str, worker: str) -> None:
         self.s.execute(
@@ -281,13 +304,14 @@ class TaskTable:
         self.s.commit()
 
     def defer_running(self, uuid: str, worker: str, attempt: int) -> None:
-        self.s.execute(
+        result = self.s.execute(
             update(TaskModel)
             .where(
                 TaskModel.uuid == uuid,
                 TaskModel.worker == worker,
                 TaskModel.status == TaskStatus.RUNNING.value,
                 TaskModel.attempt == attempt,
+                TaskModel.cancel_requested_at.is_(None),
             )
             .values(
                 status=TaskStatus.PENDING.value,
@@ -297,6 +321,8 @@ class TaskTable:
             )
         )
         self.s.commit()
+        if not result.rowcount:
+            self.finish_cancellation(uuid, worker, attempt)
 
     def mark_succeeded(
         self,
@@ -324,10 +350,13 @@ class TaskTable:
                 TaskModel.worker == worker,
                 TaskModel.attempt == attempt,
                 TaskModel.status == TaskStatus.RUNNING.value,
+                TaskModel.cancel_requested_at.is_(None),
             )
             .values(**values)
         )
         self.s.commit()
+        if not r.rowcount:
+            self.finish_cancellation(uuid, worker, attempt)
         return r.rowcount > 0
 
     def mark_failed(
@@ -356,10 +385,13 @@ class TaskTable:
                 TaskModel.worker == worker,
                 TaskModel.attempt == attempt,
                 TaskModel.status == TaskStatus.RUNNING.value,
+                TaskModel.cancel_requested_at.is_(None),
             )
             .values(**values)
         )
         self.s.commit()
+        if not r.rowcount:
+            self.finish_cancellation(uuid, worker, attempt)
         return r.rowcount > 0
 
     def delete_by_uuid(self, uuid: str) -> bool:
@@ -412,6 +444,7 @@ class TaskTable:
                 TaskModel.worker == worker,
                 TaskModel.status.in_([TaskStatus.RUNNING.value, TaskStatus.DISPATCHED.value]),
                 TaskModel.attempt >= max_task_attempts,
+                TaskModel.cancel_requested_at.is_(None),
             )
             .values(
                 status=TaskStatus.FAILED.value,
@@ -427,6 +460,7 @@ class TaskTable:
                 TaskModel.worker == worker,
                 TaskModel.status.in_([TaskStatus.RUNNING.value, TaskStatus.DISPATCHED.value]),
                 TaskModel.attempt < max_task_attempts,
+                TaskModel.cancel_requested_at.is_(None),
             )
             .values(
                 status=TaskStatus.PENDING.value,
@@ -436,22 +470,66 @@ class TaskTable:
                 gmt_modified=now,
             )
         )
+        self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.worker == worker,
+                TaskModel.status == TaskStatus.RUNNING.value,
+                TaskModel.cancel_requested_at.is_not(None),
+            )
+            .values(**_canceled_values(now))
+        )
         self.s.commit()
         return rescued.rowcount, failed.rowcount
 
     def cas_cancel(self, uuid: str) -> bool:
-        """status ∈ {PENDING, DISPATCHED} → CANCELED."""
+        """Serialize intent with dispatch, terminal publication, rescue and Judge claims."""
+        row = self.s.execute(
+            select(TaskModel.id, TaskModel.status, TaskModel.cancel_requested_at)
+            .where(TaskModel.uuid == uuid)
+            .with_for_update()
+        ).one_or_none()
+        if row is None or row.status not in (*self._ACTIVE_STATUSES, TaskStatus.CANCELED.value):
+            self.s.rollback()
+            return False
+        if row.status == TaskStatus.CANCELED.value or row.cancel_requested_at is not None:
+            self.s.commit()
+            return True
         now = datetime.now()
-        allowed = (TaskStatus.PENDING, TaskStatus.DISPATCHED)
+        values = {"cancel_requested_at": now, "gmt_modified": now}
+        if row.status == TaskStatus.RUNNING.value:
+            values["msg"] = _append_expr("cancellation requested")
+        else:
+            # Preserve existing pending/dispatched history.
+            values.update(
+                status=TaskStatus.CANCELED.value, finished_at=now, msg=_append_expr("canceled")
+            )
+        self.s.execute(update(TaskModel).where(TaskModel.id == row.id).values(**values))
+        self.s.commit()
+        return True
+
+    def finish_cancellation(self, uuid: str, worker: str, attempt: int) -> bool:
+        """Only the drained owner or its recovery path may stop an accepted attempt."""
         r = self.s.execute(
             update(TaskModel)
-            .where(TaskModel.uuid == uuid, TaskModel.status.in_([s.value for s in allowed]))
-            .values(
-                status=TaskStatus.CANCELED.value,
-                finished_at=now,
-                msg=_append_expr("canceled"),
-                gmt_modified=now,
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.worker == worker,
+                TaskModel.attempt == attempt,
+                TaskModel.status == TaskStatus.RUNNING.value,
+                TaskModel.cancel_requested_at.is_not(None),
             )
+            .values(**_canceled_values(datetime.now()))
         )
         self.s.commit()
         return r.rowcount > 0
+
+
+def _canceled_values(now: datetime) -> dict:
+    return dict(
+        status=TaskStatus.CANCELED.value,
+        finished_at=now,
+        stats=None,
+        msg=_append_expr("canceled"),
+        gmt_modified=now,
+    )

@@ -128,6 +128,7 @@ export interface JobDTO {
 }
 
 export interface TaskDTO {
+  cancel_requested_at?: string | null
   source_data_deleted?: boolean
   quick_run?: QuickRunMetadata | null
   judge_request_summary?: JudgeRequestSummary | null
@@ -433,6 +434,7 @@ export interface OverviewTraceEvidence {
 /* ── Task (execution record) ── */
 
 export interface TaskRecord {
+  cancelRequestedAt?: string | null
   sourceDataDeleted?: boolean
   quickRun?: QuickRunMetadata | null
   judgeRequestSummary?: JudgeRequestSummary | null
@@ -559,8 +561,8 @@ export interface JudgeRequestSummary {
   response_confirmed_attempts: number
   unknown_attempts: number
   request_error_attempts: number
-  total_cap: number
-  per_case_cap: number
+  total_cap: number | null
+  per_case_cap: number | null
   input_tokens: number | null
   output_tokens: number | null
   total_tokens: number | null

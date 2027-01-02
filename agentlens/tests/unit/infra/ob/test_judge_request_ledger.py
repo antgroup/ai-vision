@@ -17,6 +17,8 @@ from agentlens.infra.llm_judge.attempts import (
     AttemptAuditError,
     AttemptObservation,
     AttemptRefused,
+    AttemptStopped,
+    TokenUsage,
 )
 from agentlens.infra.ob.judge_request_ledger import TaskJudgeRequestLedger
 from agentlens.infra.ob.models import TaskModel
@@ -48,6 +50,33 @@ def budget_task(engine):
     with sf() as session:
         session.execute(delete(TaskModel).where(TaskModel.uuid == uuid))
         session.commit()
+
+
+def test_bounded_cancellation_blocks_claim_and_pending_dispatch_but_keeps_usage(budget_task):
+    sf, uuid, worker = budget_task
+    ledger = TaskJudgeRequestLedger(sf)
+    issued = ledger.reserve(uuid, worker, 1, "a")
+    ledger.dispatch(uuid, issued)
+    waiting = ledger.reserve(uuid, worker, 1, "b")
+    with sf() as session:
+        tasks = TaskTable(session)
+        assert tasks.cas_cancel(uuid)
+        with pytest.raises(AttemptStopped):
+            ledger.dispatch(uuid, waiting)
+        with pytest.raises(AttemptStopped):
+            ledger.reserve(uuid, worker, 1, "c")
+        assert tasks.finish_cancellation(uuid, worker, 1)
+    ledger.finish(
+        uuid,
+        issued,
+        AttemptObservation(
+            "response", 200, usage=TokenUsage.from_response({"usage": {"total_tokens": 12}})
+        ),
+    )
+    summary = ledger.summary(uuid)
+    assert summary.reserved_slots == 2 and summary.unknown_attempts == 1
+    assert summary.known_token_totals["total_tokens"] == 12
+    assert summary.total_tokens is None
 
 
 def test_independent_connections_race_last_slot_at_most_one_ticket(budget_task):

@@ -1822,7 +1822,7 @@ class DiagnoseTaskCancelView(QuickGuardedAPIView):
         _, scope_error = _get_scoped_remote_task(task_uuid, space_id)
         if scope_error is not None:
             return scope_error
-        return _forward_post(f"/api/v1/task/{task_uuid}/cancel")
+        return _forward_post(f"/api/v1/task/{task_uuid}/cancel", preserve_accepted=True)
 
 
 # ── System (Admin-only observability) ──

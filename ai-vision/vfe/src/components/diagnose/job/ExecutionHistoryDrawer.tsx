@@ -117,6 +117,12 @@ export function ExecutionHistoryDrawer({
     refetchInterval: (q) => {
       if (q.state.error) return false
       const items = q.state.data?.items ?? []
+      if (
+        items.some(
+          (task) => task.status === "running" && task.cancel_requested_at
+        )
+      )
+        return 2_000
       return items.some((task) => isUnfinished(task.status)) ? 10_000 : false
     },
   })
@@ -324,6 +330,7 @@ export function ExecutionHistoryDrawer({
                           <td className="px-3 py-2 whitespace-nowrap">
                             <TaskStatusText
                               status={task.status}
+                              cancelRequestedAt={task.cancelRequestedAt}
                               message={
                                 tasksQuery.isFetching ? undefined : task.msg
                               }
@@ -389,12 +396,14 @@ export function ExecutionHistoryDrawer({
 
 export function TaskStatusText({
   status,
+  cancelRequestedAt,
   message,
   stats,
   metadata,
   sourceDataDeleted,
 }: {
   status: TaskStatus
+  cancelRequestedAt?: string | null
   message?: string | null
   stats?: TaskStats | null
   metadata?: TaskRecord["definitionMetadata"]
@@ -411,7 +420,9 @@ export function TaskStatusText({
       cls: "bg-[var(--color-bg-warning)] text-[var(--color-warning)]",
     },
     running: {
-      label: t("diagnose.job.taskStatus.running"),
+      label: cancelRequestedAt
+        ? t("diagnose.job.taskStatus.canceling")
+        : t("diagnose.job.taskStatus.running"),
       cls: "bg-[var(--color-bg-info)] text-[var(--color-text-secondary)]",
     },
     succeeded: {
