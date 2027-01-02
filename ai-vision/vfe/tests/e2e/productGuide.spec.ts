@@ -15,6 +15,7 @@ import {
   guideSubagentSpanId,
   guideSubagentTraceId,
   guideThirdTraceId,
+  guideTrace,
   guideTraceId,
   guideUnknownUsageSpanId,
   guideUnknownUsageTraceId,
@@ -1322,6 +1323,7 @@ test("demo consent, MCP config readback, diagnosis evidence and comparison requi
   })
   await page.locator('[data-product-guide="trace-row"]').click()
   const mcp = page.locator('[data-product-guide="mcp-summary"]')
+  await card.getByRole("button", { name: text("skipExercise") }).click()
   await expect(card).toContainText(text("steps.enhanced"))
   await expect(mcp).toBeHidden()
   await hiddenSummary.evaluate((style) => style.remove())
@@ -1682,6 +1684,7 @@ test("the guide keeps keyboard focus when MCP configuration fails and can contin
     await route.fallback()
   })
   await page.locator('[data-product-guide="trace-row"]').click()
+  await card.getByRole("button", { name: text("skipExercise") }).click()
   await page
     .locator('[data-product-guide="mcp-summary"]')
     .getByRole("row")
@@ -3033,3 +3036,216 @@ for (const { language, viewport } of [
     expect(errors).toEqual([])
   })
 }
+
+async function startToolExercise(page: Page, language: string, fail = true) {
+  const posts: string[] = []
+  page.on("request", (request) => {
+    if (request.method() === "POST") posts.push(new URL(request.url()).pathname)
+  })
+  const { card, state, errors, text } = await prepareGuide(
+    page,
+    { noAgent: true, empty: true },
+    language
+  )
+  await page
+    .getByRole("button", { name: text("demo.entry"), exact: true })
+    .click()
+  const consent = page.getByRole("dialog", { name: text("demo.entry") })
+  await consent
+    .getByRole("button", { name: text("demo.confirm"), exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.scope"))
+  const next = card.getByRole("button", {
+    name: text("actions.next"),
+    exact: true,
+  })
+  const traces = card.getByRole("button", {
+    name: text("actions.viewTraces"),
+    exact: true,
+  })
+  for (let i = 0; i < 5; i++) {
+    await expect(next.or(traces)).toBeVisible()
+    if (await traces.isVisible()) break
+    await next.click()
+  }
+  await traces.click()
+  // Exercise the same MCP method twice. Only the failed attempt is evidence.
+  for (const [traceId, isB] of [
+    [guideTraceId, true],
+    [guideComparisonTraceId, false],
+  ] as const) {
+    const [root, model, original] = guideTrace.spans
+    const call = (failed: boolean, id: string) => ({
+      ...original,
+      span_id: id,
+      name: "retrieve_policy",
+      status: {
+        code: failed ? "STATUS_CODE_ERROR" : "STATUS_CODE_OK",
+        message: failed ? "504 Gateway Timeout" : "",
+      },
+      attributes: {
+        "gen_ai.span.kind": "TOOL",
+        "gen_ai.tool.name": "retrieve_policy",
+        "agentic.tool.raw_name": "mcp__storage_policy__retrieve_policy",
+        "gen_ai.tool.call.arguments": '{"tenant":"orion"}',
+        "gen_ai.tool.call.result": failed
+          ? '{"error":"504 Gateway Timeout"}'
+          : '{"result":"ok"}',
+      },
+    })
+    const spans = [
+      root,
+      model,
+      call(isB && fail, isB ? "3333333333333333" : "6666666666666666"),
+    ]
+    if (isB)
+      spans.push({
+        ...call(false, "7777777777777777"),
+        start_time_unix_nano: "2026-11-11T01:00:04.900Z",
+        end_time_unix_nano: "2026-11-11T01:00:05.100Z",
+      })
+    const detail = {
+      ...guideTrace,
+      traceId,
+      semantics: { ...guideTrace.semantics, output: "Done" },
+      meta: { complete: true, expectedSpanCount: spans.length },
+      spans: spans.map((entry) => ({ ...entry, trace_id: traceId })),
+    }
+    await page.route("**/signoz/trace/" + traceId + "/detail*", (route) =>
+      route.fulfill({ json: { code: 0, data: detail } })
+    )
+  }
+  const detail = page.getByTestId("native-trace-detail")
+  const panel = detail.getByTestId("trace-assistant")
+  const row = page.locator(
+    '[data-product-guide="trace-row"][data-guide-trace="' + guideTraceId + '"]'
+  )
+  await row.click()
+  await expect(detail).toHaveAttribute("data-guide-state", "ready")
+  return { card, text, detail, panel, state, errors, posts }
+}
+
+for (const [language, width] of [
+  ["zh-CN", 1440],
+  ["en-US", 1140],
+  ["ja-JP", 720],
+] as const) {
+  test("guided local investigation " + language, async ({ page }, info) => {
+    test.setTimeout(90000)
+    await page.setViewportSize({ width, height: 1000 })
+    const { card, text, detail, panel, state, errors, posts } =
+      await startToolExercise(page, language)
+    if (language === "ja-JP")
+      await page.evaluate(() => document.documentElement.classList.add("dark"))
+    const capture = (mode: string) =>
+      page.screenshot({
+        path: info.outputPath(mode + "-" + language + ".png"),
+        animations: "disabled",
+      })
+    const question = text("toolQuestion")
+    const opener = detail.getByTestId("trace-assistant-open")
+    const ask = async () => {
+      await opener.click()
+      const starter = panel.getByRole("button", { name: question, exact: true })
+      await expect(starter).toBeVisible()
+      await expect(panel.getByTestId("trace-evidence")).toHaveCount(0)
+      await starter.click()
+      await expect(panel).toHaveAttribute("data-guide-state", "answered")
+      await expect(panel.getByRole("log")).toContainText(question)
+    }
+    await expect(card).toContainText(text("steps.investigateB"))
+    await expect(card).not.toContainText(/504|timeout/i)
+    await capture("entry")
+    await ask()
+    const failed = panel.getByTestId("trace-evidence")
+    await expect(failed).toHaveCount(1)
+    await expect(failed).toContainText("retrieve_policy")
+    await expect(panel).toHaveAttribute(
+      "data-guide-evidence",
+      "3333333333333333"
+    )
+    await expect(card).toContainText(text("steps.openCitation"))
+    await capture("answer-b")
+    await failed.click()
+    const source = detail.getByTestId("native-span-detail")
+    await expect(source).toHaveAttribute("data-span-id", "3333333333333333")
+    await expect(source).toContainText("504 Gateway Timeout")
+    const switchTrace = card.getByRole("button", {
+      name: text("actions.switchTrace"),
+    })
+    await expect(switchTrace).toBeVisible()
+    await capture("evidence")
+    await switchTrace.click()
+    await expect(detail).toHaveAttribute(
+      "data-guide-trace",
+      guideComparisonTraceId
+    )
+    await expect(card).toContainText(text("steps.investigateA"))
+    await ask()
+    await expect(panel.getByTestId("trace-evidence")).toHaveCount(0)
+    // The same tool is available in A's filter menu, with no failed calls.
+    await expect(panel).not.toHaveAttribute("data-guide-evidence", /.+/)
+    await expect(panel.getByRole("log")).not.toContainText(/504/)
+    await expect(detail.getByTestId("native-span-detail")).toHaveCount(0)
+    await expect(detail).not.toHaveAttribute(
+      "data-guide-selected",
+      "3333333333333333"
+    )
+    await expect(
+      panel.getByRole("log").getByText(question, { exact: true })
+    ).toHaveCount(1)
+    await expect(card).toContainText(text("steps.repeatInProject"))
+    await capture("answer-a")
+    await card.getByRole("button", { name: text("actions.ownProject") }).click()
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/access" &&
+        url.searchParams.get("spaceId") === guideSpace
+    )
+    expect(state.demoWrites).toHaveLength(1)
+    expect(
+      posts.filter(
+        (path) =>
+          path.includes("trace-assistant") && !path.endsWith("/project/traces")
+      )
+    ).toEqual([])
+    expect(errors).toEqual([])
+  })
+}
+
+test("skipping the local investigation continues with the original guide", async ({
+  page,
+}) => {
+  const { text, card, detail, panel } = await startToolExercise(page, "en-US")
+  await expect(card).toContainText(text("steps.investigateB"))
+  await detail.getByTestId("trace-assistant-open").click()
+  await expect(panel).toBeVisible()
+  await card
+    .getByRole("button", { name: text("skipExercise"), exact: true })
+    .click()
+  await expect(card).toContainText(text("steps.enhanced"))
+  await expect(
+    detail.locator('[data-product-guide="mcp-summary"]')
+  ).toBeVisible()
+  await expect(panel).toBeHidden()
+})
+
+test("a successful first call removes the citation even on trace B", async ({
+  page,
+}) => {
+  const { text, card, detail, panel } = await startToolExercise(
+    page,
+    "en-US",
+    false
+  )
+  await expect(card).toContainText(text("steps.investigateB"))
+  await detail.getByTestId("trace-assistant-open").click()
+  await panel.getByRole("button", { name: text("toolQuestion") }).click()
+  await expect(card).toContainText(text("steps.checkOther"))
+  await expect(panel.getByTestId("trace-evidence")).toHaveCount(0)
+  await card.getByRole("button", { name: text("actions.switchTrace") }).click()
+  await expect(card).toContainText(text("steps.investigateA"))
+  await card.getByRole("button", { name: text("skipExercise") }).click()
+  await expect(card).toContainText(text("steps.enhanced"))
+  await expect(detail).toHaveAttribute("data-guide-trace", guideTraceId)
+})

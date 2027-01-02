@@ -192,6 +192,7 @@ type Actions = {
   period?: PeriodRequest
   costEvidence?: CostEvidence
   demoCost?: boolean
+  investigation?: boolean
   initialView?: "page" | "window" | "cost"
   hidden?: boolean
   preview?: { input: unknown; output: unknown }
@@ -234,6 +235,7 @@ export function TraceAssistant({
   const mobile = useIsMobile()
   if (!user || currentSpace?.id !== props.spaceId) return null
   const canAsk =
+    !props.investigation &&
     currentSpace.permissions.includes("telemetry.trace.read") &&
     currentSpace.permissions.includes("diagnosis.execute") &&
     currentSpace.permissions.includes("model_connection.read")
@@ -384,6 +386,7 @@ function Conversation({
   costEvidence,
   demoCost,
   initialView,
+  investigation,
   spaceId,
   hidden,
   preview,
@@ -969,9 +972,22 @@ function Conversation({
     route: checkQuestion,
   }
   const welcome = !answers.length && !pending && !problem
+  const question = investigation ? t("productGuide.toolQuestion") : undefined
+  const latest = answers.at(-1)
+  const checked =
+    question &&
+    latest?.topic === "errors" &&
+    !latest.model &&
+    latest.selection?.filters.type === "tool" &&
+    latest.selection.filters.outcome === "error"
+      ? latest
+      : undefined
+  const failed = checked?.refs[0]
   return (
     <section
       data-testid="trace-assistant"
+      data-guide-state={checked ? "answered" : undefined}
+      data-guide-evidence={failed && rows[failed - 1]?.id}
       aria-label={t("traceAssistant.title")}
       className={cn(
         "flex h-full min-h-0 min-w-0 flex-col bg-background",
@@ -1279,10 +1295,13 @@ function Conversation({
               <QuestionStarters
                 scope={scope}
                 empty={!rows.length}
-                suggestions={suggestions}
-                stats={connection ? undefined : previewStats}
-                promptFor={promptFor}
-                choose={chooseQuestion}
+                suggestions={question ? ["errors"] : suggestions}
+                stats={connection || question ? undefined : previewStats}
+                promptFor={question ? () => question : promptFor}
+                choose={
+                  question ? (text) => chooseQuestion(text) : chooseQuestion
+                }
+                showPrompt={!!question}
               />
             )}
             {period && !metrics && (

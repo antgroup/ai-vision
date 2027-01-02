@@ -4,6 +4,7 @@ export type GuideControls = {
   canBrowse: boolean
   canStartDemo: boolean
   isDemoAgent: boolean
+  investigationTrace?: string
   start: () => void
   restart: () => void
   browse: () => void

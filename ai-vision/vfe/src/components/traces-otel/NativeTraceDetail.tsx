@@ -2,6 +2,7 @@ import {
   TraceAssistant,
   TraceAssistantButton,
 } from "@/components/traces/assistant/TraceAssistant"
+import { useProductGuide } from "@/components/product-guide/useProductGuide"
 import {
   ApiBusinessError,
   isSpaceAccessDenied,
@@ -873,6 +874,9 @@ export function NativeTraceDetail({
   const [copied, setCopied] = useState(false)
   const [globalCollapsed, setGlobalCollapsed] = useState(false)
   const [assistantOpen, setAssistantOpen] = useState<boolean | null>(null)
+  const guide = useProductGuide()
+  const investigation =
+    !!demoCost && !!traceId && guide?.investigationTrace === traceId
   const [showTimingBars, setShowTimingBars] = useChainPreference(
     "trace-chain-timing-bars",
     false
@@ -3364,6 +3368,7 @@ export function NativeTraceDetail({
                   showHeaderActions && (
                     <TraceAssistant
                       hidden={!assistantOpen}
+                      investigation={investigation}
                       masked={
                         !allowAssistantEvidence ||
                         traceDetail.meta?.canReadSensitiveContent === false
@@ -3376,6 +3381,7 @@ export function NativeTraceDetail({
                       key={JSON.stringify([
                         spaceId,
                         traceId,
+                        investigation,
                         sourceSystem,
                         agentUuid,
                         agentProduct,
