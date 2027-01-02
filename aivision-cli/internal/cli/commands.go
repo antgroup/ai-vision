@@ -42,6 +42,8 @@ func platformCommand(cmd string, args []string) (bool, error) {
 		err = cmdSimple("forge", args, func(a *runtime.App) error { return a.Forge() })
 	case "cast":
 		err = cmdCast(args)
+	case "upgrade":
+		err = cmdUpgrade(args)
 	case "release":
 		err = cmdRelease(args)
 	case "generate":
@@ -870,6 +872,7 @@ Native Trace deletion:
   trace delete       Submit one explicit, confirmed Trace ID batch
 
 Deploy:
+  upgrade     Check or apply a verified offline Docker upgrade
   release     Download and verify a versioned release for an upgrade
   plugin      Install/status/logs/remove an optional OpenShell Sandbox plugin
   gauge       Validate the selected target's prerequisites and configuration

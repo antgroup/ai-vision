@@ -938,6 +938,142 @@ The old `blueprints/` files are generated copies, retained for existing commands
 and explicit `--file` paths. See the [component mapping](../deploy/components.json)
 for the CLI role, legacy configuration keys and physical resource names.
 
+### Offline upgrade of one managed Docker deployment
+
+Use this path on native Linux amd64 for a v0.7.1 installation created with
+the built-in Docker blueprint, managed OceanBase CE, saved release variables
+and a manually installed `aiv` on PATH. The target must be an upgrade-capable
+build from the v0.9.0 release cycle or later. Earlier CLIs cannot run this
+command. Use a trusted upgrade-capable binary as the driver and give it the
+existing permanent CLI path.
+
+Obtain `SHA256SUMS`, `release-manifest.json`, `release-images.vars.yaml` and
+`aiv-linux-x64.tar.gz` from the **same trusted release-images build**. Verify
+publisher provenance separately before executing the driver. The checksums
+only detect changes relative to that inventory. Keep the four original files
+together. A stripped `release prepare` directory is insufficient. Load all
+five target image digests into the local daemon ahead of time and keep the
+running source images, including the pinned database image, available.
+
+```sh
+"$driver" upgrade --from-dir "$bundle" --namespace "$namespace" --workdir "$workdir" \
+  --cli-path "$(command -v aiv)" --dry-run
+```
+
+Review the instance, versions, prerequisite checks and destination. The dry
+run uses temporary files and leaves services, saved state and the permanent
+CLI unchanged. Take a recoverable backup before proceeding. Keep maintenance
+access exclusive through the retry window. Older Docker CLIs and external
+automation can bypass the deployment locks. Migrations are forward-only.
+Use `--yes` to confirm both prerequisites.
+
+```sh
+"$driver" upgrade --from-dir "$bundle" --namespace "$namespace" --workdir "$workdir" \
+  --cli-path "$(command -v aiv)" --yes
+```
+
+The command ignores ambient `AIV_VAR_*` values. It overlays the five image
+references and release record on the saved settings. It checks ownership,
+ports, secrets, database volumes, metastore, image identities, service
+readiness and the version endpoint before accepting the deployment. All
+images must already be present. No pull runs during the upgrade.
+In particular, the saved `SIGNOZ_TRACE_DELETION_KEY` must match the live
+settings of the data backend, API and diagnosis service before downtime
+and again before CLI replacement. A mismatch identifies the component
+without reporting either value.
+
+If only CLI installation fails, correct the cause and repeat the same command.
+The retry rechecks the saved settings and running container identities and
+start times, then installs only the CLI. Use `--dry-run` first to inspect the
+pending replacement. If the service update itself was interrupted and its
+result cannot be verified, stop and inspect the deployment before recovery.
+The private `state/upgrade/` directory retains the journal, original settings
+and verified release inputs. Protect those files like the installation
+credentials and exclude them from shared logs.
+
+For a disposable Linux amd64 drill, prepare both complete bundles as above,
+extract the verified v0.7.1 CLI as `$baseline/aiv` and choose an unused receipt
+path. From the repository root, run the
+[upgrade drill](../deploy/tests/docker_upgrade_smoke.py) on an isolated daemon.
+
+The drill defaults to the baseline OceanBase CE image. If Docker Hub is
+unreachable, set `OCEANBASE_IMAGE` to the baseline's exact
+`oceanbase/oceanbase-ce@sha256:...` reference prefixed by `ghcr.io/` or
+`quay.io/`. Load that digest before running the drill. This changes only
+the test deployment's registry. Leave the publisher files intact.
+
+Check the test daemon's container limits before starting the drill. The
+baseline CE image rejects an open-file limit below 20,000 (OBD-1007). The
+limit must cover both the initial database container and its replacement
+during the upgrade. The two named volumes retain the database contents.
+
+```sh
+python3 deploy/tests/docker_upgrade_smoke.py --baseline "$baseline" --target "$bundle" \
+  --driver "$driver" --receipt "$receipt"
+```
+
+The drill uses a temporary CLI and a generated instance. It records the
+source and target builds, ports, volumes, health, old and new Trace reads and
+service start times across an injected failure of the final CLI rename. It
+cleans up its own test deployment.
+
+#### Linux preflight evidence
+
+The following checks ran on an isolated Linux amd64 host with Docker
+29.10.1. The driver reported `docker-ce-offline-v1`. For each historical
+release, the four files above came from the same release and the three
+payload checksums matched its inventory. The permanent path was a private
+copy of the v0.7.1 CLI.
+
+```text
+Dry run with v0.7.1, v0.8.0 and v0.8.1 as target inputs
+  Each rejected: expected a matching upgrade-capable release from v0.9.0 onwards
+  Deployment workdir absent after rejection, permanent CLI unchanged
+v0.8.1 Docker inventory, checked separately through checkImages
+  signoz-ob, antcollector-gw, be, agentlens, fe: 5 matching digests
+  Controls with absent digests: 5 rejected
+  Full inventory: missing or incompatible local linux/amd64 image for oceanbase
+```
+
+#### Six-container upgrade with a local CLI candidate
+
+The live drill took 337.79 seconds on Linux amd64 with Docker 29.10.1.
+It started from the published v0.7.1 CLI and images. The target was a
+private test bundle with a CLI built from `353931f1` as `0.9.0-rc.718`,
+local product metadata and the five published v0.8.1 image digests and
+component build records. This version identifies the local fixture only.
+A published upgrade-capable bundle still needs its own release drill.
+
+The test used the baseline CE digest from `quay.io/oceanbase/oceanbase-ce`
+and set `nofile=65536:65536` on the two disposable database containers.
+The dry run left all six container IDs and start times, saved settings and
+installed CLI unchanged. The upgrade recreated the database container with
+the same image, organization and two named volumes. It changed all five
+service images and retained the private settings and ports.
+
+The final CLI rename was blocked with exit 73. The original CLI remained
+intact. Retrying installed the target binary with the same SHA-256 as the
+bundle. Every container ID and full start timestamp matched across the
+retry. The table shows digest prefixes and UTC start times on 2027-01-02.
+
+```text
+Component       Old image     New image     Before    Rename failed   Retried
+database        eaa2c3b3513f  eaa2c3b3513f  11:05:57  11:09:26        11:09:26
+data-backend    44f98a080392  750e3306eb8e  11:06:56  11:09:57        11:09:57
+ingest-gateway  fe93e5c83dcf  6bdfd0be302a  11:07:12  11:10:02        11:10:02
+backend         fa550811a734  684740d623dd  11:07:13  11:10:03        11:10:03
+diagnosis       5bf00fe24061  3a676ef65572  11:08:37  11:10:29        11:10:29
+frontend        8d7cfa088f9c  ee0da781bee4  11:08:47  11:10:36        11:10:36
+```
+
+All six health checks passed before and after the upgrade. The original
+account signed in again. The historical Trace
+`b5c26ece8ca74a910109d1615bd1bc7e` retained its span ID. The original
+Agent credentials minted a fresh ingestion token for the same Space and
+wrote `d54ad9f1e7135ad6ae688e178b847e48`. Both OTLP writes were read back
+through the Langfuse v1 API with HTTP 200. Cleanup left no test containers,
+volumes or networks.
+
 ### Choosing images and upgrading
 
 Use **Release** (latest published stable) by default, or **Daily** when the
