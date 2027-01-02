@@ -14,6 +14,21 @@ import docker_upgrade_smoke as drill
 
 
 class DockerUpgradeSmokeTests(unittest.TestCase):
+    def test_database_mirror_requires_the_same_official_digest(self):
+        pin = "oceanbase/oceanbase-ce@sha256:" + "a" * 64
+        self.assertEqual(drill.database_image(pin, None), pin)
+        self.assertEqual(drill.database_image(pin, pin), pin)
+        for registry in ("ghcr.io", "quay.io"):
+            mirror = registry + "/" + pin
+            self.assertEqual(drill.database_image(pin, mirror), mirror)
+        for invalid in ("ghcr.io/" + pin[:-1] + "b", "untrusted.example/" + pin,
+                        "quay.io/someone/oceanbase-ce@" + pin.partition("@")[2],
+                        "ghcr.io/oceanbase/oceanbase-ce:latest"):
+            with self.subTest(image=invalid), self.assertRaisesRegex(ValueError, "digest"):
+                drill.database_image(pin, invalid)
+        with self.assertRaisesRegex(ValueError, "digest"):
+            drill.database_image("oceanbase/oceanbase-ce:latest", "ghcr.io/oceanbase/oceanbase-ce:latest")
+
     def test_checksums_bind_cli_archive_and_manifest_to_the_same_bundle(self):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)

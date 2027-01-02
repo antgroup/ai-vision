@@ -996,6 +996,17 @@ extract the verified v0.7.1 CLI as `$baseline/aiv` and choose an unused receipt
 path. From the repository root, run the
 [upgrade drill](../deploy/tests/docker_upgrade_smoke.py) on an isolated daemon.
 
+The drill defaults to the baseline OceanBase CE image. If Docker Hub is
+unreachable, set `OCEANBASE_IMAGE` to the baseline's exact
+`oceanbase/oceanbase-ce@sha256:...` reference prefixed by `ghcr.io/` or
+`quay.io/`. Load that digest before running the drill. This changes only
+the test deployment's registry. Leave the publisher files intact.
+
+Check the test daemon's container limits before starting the drill. The
+baseline CE image rejects an open-file limit below 20,000 (OBD-1007). The
+limit must cover both the initial database container and its replacement
+during the upgrade. The two named volumes retain the database contents.
+
 ```sh
 python3 deploy/tests/docker_upgrade_smoke.py --baseline "$baseline" --target "$bundle" \
   --driver "$driver" --receipt "$receipt"
@@ -1024,10 +1035,44 @@ v0.8.1 Docker inventory, checked separately through checkImages
   Full inventory: missing or incompatible local linux/amd64 image for oceanbase
 ```
 
-The host lacked a matching upgrade-capable target bundle and the pinned
-OceanBase image. These checks cover rejection before downtime. The full
-drill above is still required to qualify Trace retention and unchanged
-service start times across a live CLI replacement retry.
+#### Six-container upgrade with a local CLI candidate
+
+The live drill took 337.79 seconds on Linux amd64 with Docker 29.10.1.
+It started from the published v0.7.1 CLI and images. The target was a
+private test bundle with a CLI built from `353931f1` as `0.9.0-rc.718`,
+local product metadata and the five published v0.8.1 image digests and
+component build records. This version identifies the local fixture only.
+A published upgrade-capable bundle still needs its own release drill.
+
+The test used the baseline CE digest from `quay.io/oceanbase/oceanbase-ce`
+and set `nofile=65536:65536` on the two disposable database containers.
+The dry run left all six container IDs and start times, saved settings and
+installed CLI unchanged. The upgrade recreated the database container with
+the same image, organization and two named volumes. It changed all five
+service images and retained the private settings and ports.
+
+The final CLI rename was blocked with exit 73. The original CLI remained
+intact. Retrying installed the target binary with the same SHA-256 as the
+bundle. Every container ID and full start timestamp matched across the
+retry. The table shows digest prefixes and UTC start times on 2027-01-02.
+
+```text
+Component       Old image     New image     Before    Rename failed   Retried
+database        eaa2c3b3513f  eaa2c3b3513f  11:05:57  11:09:26        11:09:26
+data-backend    44f98a080392  750e3306eb8e  11:06:56  11:09:57        11:09:57
+ingest-gateway  fe93e5c83dcf  6bdfd0be302a  11:07:12  11:10:02        11:10:02
+backend         fa550811a734  684740d623dd  11:07:13  11:10:03        11:10:03
+diagnosis       5bf00fe24061  3a676ef65572  11:08:37  11:10:29        11:10:29
+frontend        8d7cfa088f9c  ee0da781bee4  11:08:47  11:10:36        11:10:36
+```
+
+All six health checks passed before and after the upgrade. The original
+account signed in again. The historical Trace
+`b5c26ece8ca74a910109d1615bd1bc7e` retained its span ID. The original
+Agent credentials minted a fresh ingestion token for the same Space and
+wrote `d54ad9f1e7135ad6ae688e178b847e48`. Both OTLP writes were read back
+through the Langfuse v1 API with HTTP 200. Cleanup left no test containers,
+volumes or networks.
 
 ### Choosing images and upgrading
 

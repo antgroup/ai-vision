@@ -54,6 +54,14 @@ def starts(smoke, label):
     return dict(zip(COMPONENTS, output.stdout.splitlines(), strict=True))
 
 
+def database_image(pinned, requested):
+    # 仅为隔离演练切换官方仓库。发行包和已验证的镜像摘要必须原样保留。
+    if (not re.fullmatch(r"oceanbase/oceanbase-ce@sha256:[a-f0-9]{64}", pinned)
+            or requested not in (None, pinned, "ghcr.io/" + pinned, "quay.io/" + pinned)):
+        raise ValueError("OCEANBASE_IMAGE must use the official CE repository and the baseline digest")
+    return requested or pinned
+
+
 def exercise(baseline, target, driver, root):
     if platform.system() != "Linux" or platform.machine() != "x86_64":
         raise RuntimeError("use a native Linux amd64 host")
@@ -66,6 +74,7 @@ def exercise(baseline, target, driver, root):
     database, volumes = database_config("oceanbase", namespace)
     values = deployment_values(namespace, "oceanbase", database)
     values.update(before)
+    values["OB_IMAGE"] = database_image(before["OB_IMAGE"], os.environ.get("OCEANBASE_IMAGE"))
     logs = root / "logs"
     logs.mkdir()
     smoke = Smoke(logs, root, values)
