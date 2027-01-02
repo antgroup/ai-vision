@@ -51,3 +51,53 @@ RUNNING Task 不展示持续进度；分析接口不从 DiagnosisRecord 反推�
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/architecture.md` 核对为已实施行为。
+
+## task-runner-execution-result@20270101-0712
+
+**Report running work separately from authoritative results**
+
+```yaml
+record_id: task-runner/execution-result@20270101-0712
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2027-01-01T07:12+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task-runner/execution-result@20260823-0234
+related_records:
+  - task/attempt-ownership@20270101-0712
+  - task-stats/aggregation-model@20261009-1800
+affected_objects:
+  - task
+  - task-stats
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+Execution details currently stay still throughout a long evaluation. A slow source query and a blocked Judge look alike.
+
+### Decision
+
+Keep a small set of attempt-local counters and timers. At most once every two seconds a background reporter publishes one replaceable observation, including time still spent inside blocking operations. Count a sample after its checks and record handling finish. Count resolved checks and skipped checks separately. Derive recent throughput from a bounded window of sample completions. Attribute concurrent work inside each executor thread, independently of the sequential stage clock.
+
+### Unchanged
+
+Only the successful terminal CAS may publish final TaskStats. DiagnosisRecord writes, quality scores, examples, business time and Judge accounting retain their current contracts. A progress write never drives retries, ownership or scoring.
+
+### Impact and risks
+
+A slow or unavailable progress store can leave stale details. The UI flags outdated samples. Extra load scales with active attempts, independent of trace count. Limit the public evaluator breakdown and exclude all runtime inputs, outputs and model configuration.
+
+### Alternatives
+
+Deriving progress from saved records cannot represent skipped checks or runs that only save bad cases. Repeated full TaskStats writes risk presenting partial quality results.
+
+### Validation
+
+Run identical inputs with a blocked trace read and a blocked model separately. Check parallel evaluator time, pre-evaluation outcomes, expiry of the rolling window, failed publication, final scores and terminal cleanup.
+
+### Implementation notes
+
+Proposed change to the absence of running progress in the previous decision. Review the interval, overhead and display contract before rollout.

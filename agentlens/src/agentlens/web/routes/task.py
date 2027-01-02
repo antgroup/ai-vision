@@ -1,7 +1,9 @@
+import time
 from datetime import datetime
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Query
+from pydantic import ValidationError
 
 from agentlens.domain.check_evidence import public_skip_reasons
 from agentlens.domain.enums import TaskStatus
@@ -12,7 +14,7 @@ from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.service.execution_snapshot import snapshot_definitions
 from agentlens.web.deps import get_task_table
 from agentlens.web.schemas.common import ListResponse
-from agentlens.web.schemas.task import TaskOut
+from agentlens.web.schemas.task import ProgressOut, TaskDetailOut, TaskOut
 
 router = APIRouter(prefix="/api/v1", tags=["task"])
 TasksDep = Annotated[TaskTable, Depends(get_task_table)]
@@ -106,15 +108,31 @@ def list_tasks(
     return ListResponse(items=[_out(t) for t in rows], total=total)
 
 
-@router.get("/task/{uuid}", response_model=TaskOut)
+def _progress(t: Task) -> ProgressOut | None:
+    raw = t.attempt_progress
+    if t.status != TaskStatus.RUNNING or not isinstance(raw, dict):
+        return None
+    try:
+        progress = ProgressOut.model_validate({**raw, "age_ms": 0})
+    except ValidationError:
+        # Missing, future or damaged observations must not hide the task itself.
+        return None
+    if progress.attempt != t.attempt:
+        return None
+    progress.age_ms = max(0, time.time_ns() // 1_000_000 - progress.updated_at_ms)
+    return progress
+
+
+@router.get("/task/{uuid}", response_model=TaskDetailOut)
 def get_task(
     uuid: str,
     table: TasksDep,
-) -> TaskOut:
+) -> TaskDetailOut:
     t = table.get_by_uuid(uuid)
     if t is None:
         raise NotFound(f"task {uuid!r} not found")
-    return _out(t)
+    out = _out(t)
+    return TaskDetailOut(**dict(out), progress=None if out.source_data_deleted else _progress(t))
 
 
 @router.delete("/task/{uuid}", status_code=204)

@@ -1025,7 +1025,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > - `status=succeeded` → 停止轮询并刷新 `/diagnosis-stats`；
 > - `status=failed` → 显示失败(`msg` 有错误信息)。
 >
-> 不提供细粒度进度(无进度条)；GT 毫秒级完成,自定义 LLM 分钟级,轮询 `status` 即可。`stats` 字段契约见 §5。
+> 执行详情可同时读取 `progress`。短任务可能直接进入终态，见 §5。
 
 ---
 
@@ -1116,13 +1116,27 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > `name=task_stats` 的终态快照。DiagnosisRecord 使用 `name=diagnosis_record`，只用于 BadCase
 > 列表和详情。
 > 看板接受 `source + diagnosers` 及可选顶层 `selector`；其他结构不参与聚合。
-> （不提供 `progress` 评判进度字段——前端不做进度条,轮询 `status` 即可。）
 
 ### GET /api/v1/task/{uuid}
 
 获取 Task 详情（前端触发后轮询此端点拿 `status`，见 §4 trigger 动线）。
 
-**响应 200**：TaskOut（结构同上，含 `stats`）
+**响应 200**：TaskDetailOut 在上述 TaskOut 的基础上增加可空的 `progress`。仅详情接口提供此字段。
+执行中尚无观测、数据源已删除、观测格式未知或已结束时，值为 `null`。老版本可能省略字段。
+
+| `progress` 字段 | 语义 |
+| --- | --- |
+| `version`, `attempt`, `sequence` | 版本 1。仅接受当前 attempt 内序号递增的观测。重连重新读取详情即可。 |
+| `updated_at_ms`, `age_ms` | 观测的 Unix 毫秒时间和服务端读到时的年龄。超过 12 秒标记延迟，连接中断也要提示。 |
+| `samples_done`, `samples_total` | 完成处理的样本数和筛选后的 Trace 数。筛选完成前总数未知。 |
+| `checks_done`, `checks_skipped`, `checks_total` | 得到结果的检查数（含失败）、单独跳过数、样本数乘以诊断器数的上限。每个样本与诊断器组合只算一次。 |
+| `recent_samples_per_second` | 最近 30 个秒桶的完成样本速率。启动不足 30 秒使用实际经过时间，最小分母为 1 秒。 |
+| `stage`, `stage_ms`, `elapsed_ms` | 当前阶段、各阶段累计墙钟毫秒和该次执行经过的毫秒。阶段包含 prepare、traces、select、precheck、evaluate、write、finish。 |
+| `evaluator_work_ms`, `evaluators` | 所有诊断器累计工作毫秒，含并行重叠。最多返回五项，优先列出在途时间最长的诊断器，其余按累计时间排序。条目含 uuid、name、mode、work_ms 和可空的 active_ms。 |
+
+读取进度无需新接口。详情页每 3 秒轮询，重连后忽略旧 attempt 和倒序观测。最终结果仍以终态
+`stats` 为准。阶段耗时含还在等待的调用。诊断器耗时从预检或执行开始计算，不含线程池排队，
+与阶段耗时重叠，不能相加推算总耗时或模型调用次数。
 
 **错误**：`404`
 
