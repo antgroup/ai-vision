@@ -3342,6 +3342,9 @@
       },
       "overview": {
         "servers": "サーバー数",
+        "failedCalls": "失敗した呼び出し",
+        "other": "その他",
+        "partial": "一部のデータのみ",
         "calledTools": "呼び出し済みツール",
         "calls": "呼び出し回数",
         "errorRate": "エラー率",

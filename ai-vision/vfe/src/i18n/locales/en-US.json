@@ -3342,6 +3342,9 @@
       },
       "overview": {
         "servers": "Servers",
+        "failedCalls": "Failed calls",
+        "other": "Other",
+        "partial": "Partial data",
         "calledTools": "Called tools",
         "calls": "Calls",
         "errorRate": "Error rate",

@@ -3332,6 +3332,9 @@
       },
       "overview": {
         "servers": "服务数",
+        "failedCalls": "失败调用",
+        "other": "其他",
+        "partial": "数据不完整",
         "calledTools": "已调用工具数",
         "calls": "调用次数",
         "errorRate": "错误率",
