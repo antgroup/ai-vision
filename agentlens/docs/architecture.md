@@ -213,8 +213,10 @@ SigNoz 数据集在读取数据前确定本次查询窗口，TaskStats 使用窗
 仍写 OB 失败终态，但不写 SigNoz 遥测库 TaskStats。同一 Task 按 attempt 和上报时间选物理版本；同一
 业务 `period` 的重复成功 Task 只展示上报时间最新者。
 
-RUNNING 期间统计只存在 Runner 内存，Task GET/List 不展示持续增长的进度。分析接口不会回退到
-OceanBase，也不会从 DiagnosisRecord 重新推导完整 TaskStats。
+RUNNING 期间评分统计只存在 Runner 内存。Task 详情可展示独立的运行进度。Runner 用单调时钟
+记录执行阶段和各诊断器的实际工作时间，定期覆盖 Task 行上的可空 `attempt_progress`。观测不含
+Trace、Prompt、模型配置、响应或评分。进度写入失败不改变执行结果。列表和分析接口不消费进度。
+分析接口不会回退到 OceanBase，也不会从 DiagnosisRecord 重新推导完整 TaskStats。
 
 ## Scope 与资源引用
 

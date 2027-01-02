@@ -9,8 +9,13 @@ const endTime = sourceTime + 6_000
 const finished = "2026-11-30T09:10:00Z"
 const older = "2026-11-29T07:00:00Z"
 
-async function fixture(page: Page, ids: string[] | null, spaceType: 1 | 2 = 2) {
-  await prepare(page)
+async function fixture(
+  page: Page,
+  ids: string[] | null,
+  spaceType: 1 | 2 = 2,
+  language = "en-US"
+) {
+  await prepare(page, language)
   await mcpPage(page, {
     navigate: false,
     spaceType,
@@ -210,7 +215,7 @@ async function fixture(page: Page, ids: string[] | null, spaceType: 1 | 2 = 2) {
   return { requests, job, task }
 }
 
-async function openExecution(page: Page) {
+async function openExecution(page: Page, language = "en-US") {
   await page.goto(`/diagnose-jobs?${scope}`)
   await page
     .getByRole("row")
@@ -219,17 +224,283 @@ async function openExecution(page: Page) {
     .filter({ has: page.locator(".lucide-history") })
     .click()
   const history = page.getByRole("dialog", {
-    name: uiText("en-US", "diagnose.job.executionHistory"),
+    name: uiText(language, "diagnose.job.executionHistory"),
     exact: true,
   })
   await history.getByRole("row").filter({ hasText: "earlier-exec" }).click()
   const dialog = page.getByRole("dialog", {
-    name: uiText("en-US", "diagnose.job.task.title"),
+    name: uiText(language, "diagnose.job.task.title"),
     exact: true,
   })
   await expect(dialog.getByText("job-checkout", { exact: true })).toBeVisible()
   return dialog
 }
+
+const progressLabel = (language: string, key: string) =>
+  uiText(language, "diagnose.job.task.progress." + key)
+
+async function liveProgress(page: Page, language = "en-US") {
+  const { task } = await fixture(page, null, 2, language)
+  const progress = {
+    version: 1,
+    attempt: 2,
+    sequence: 4,
+    updated_at_ms: Date.parse("2026-11-30T09:59:59Z"),
+    age_ms: 1000,
+    elapsed_ms: 23000,
+    stage: "evaluate",
+    stage_ms: { traces: 3100, precheck: 700, evaluate: 19000, write: 200 },
+    samples_done: 20,
+    samples_total: 100,
+    recent_samples_per_second: 0.87,
+    checks_done: 58,
+    checks_total: 300,
+    checks_skipped: 2,
+    evaluator_work_ms: 35600,
+    evaluators: [
+      {
+        uuid: "slow",
+        name: "Grounding",
+        mode: "llm",
+        active_ms: 8800,
+        work_ms: 19000,
+      },
+      {
+        uuid: "tone",
+        name: "Tone",
+        mode: "llm",
+        active_ms: null,
+        work_ms: 8600,
+      },
+      {
+        uuid: "accuracy",
+        name: "Accuracy",
+        mode: "rule",
+        active_ms: null,
+        work_ms: 8000,
+      },
+    ],
+  }
+  const running = {
+    ...task,
+    attempt: 2,
+    scheduled_at: "2026-11-30T09:59:36Z",
+    started_at: "2026-11-30T09:59:36Z",
+    status: "running",
+    finished_at: null,
+    stats: null,
+    progress,
+  }
+  let data: unknown = running
+  let reads = 0,
+    status = 200
+  let customBody: Record<string, unknown> | null = null
+  let customHeaders: Record<string, string> = {}
+  await page.route("**/diagnose/tasks/" + task.uuid, (route) => {
+    reads += 1
+    return route.fulfill({
+      status,
+      headers: customHeaders,
+      json:
+        customBody ??
+        (status === 200
+          ? { code: 0, data }
+          : { code: status * 10, message: "Unavailable" }),
+    })
+  })
+  return {
+    task,
+    running,
+    progress,
+    reads: () => reads,
+    set: (
+      next: unknown,
+      code = 200,
+      body: Record<string, unknown> | null = null,
+      headers: Record<string, string> = {}
+    ) => {
+      data = next
+      status = code
+      customBody = body
+      customHeaders = headers
+    },
+  }
+}
+
+for (const language of ["en-US", "zh-CN", "ja-JP"]) {
+  test(`live sample and parallel check timings (${language})`, async ({
+    page,
+  }, info) => {
+    await page.emulateMedia({
+      colorScheme: language === "ja-JP" ? "dark" : "light",
+    })
+    const run = await liveProgress(page, language)
+    const dialog = await openExecution(page, language)
+    if (language === "ja-JP")
+      await page.setViewportSize({ width: 390, height: 844 })
+    const samples = dialog.getByRole("progressbar", {
+      name: progressLabel(language, "samples"),
+    })
+    await expect(samples).toHaveAttribute("aria-valuenow", "20")
+    await expect(samples).toHaveAttribute("aria-valuemax", "100")
+    await expect(dialog.getByText("58 / 300", { exact: false })).toBeVisible()
+    await expect(dialog.getByText("Grounding", { exact: true })).toBeVisible()
+    await expect(dialog.getByText("35.6 s", { exact: true })).toBeVisible()
+    await expect(dialog.getByText("23.0 s", { exact: true })).toBeVisible()
+    await expect(
+      dialog.getByText(uiText(language, "diagnose.job.task.finishedAt"), {
+        exact: true,
+      })
+    ).toHaveCount(0)
+    await expect(
+      dialog.getByText(
+        uiText(language, "diagnose.job.task.originalTraces.countsOnly")
+      )
+    ).toHaveCount(0)
+    await expect(
+      dialog.getByText(uiText(language, "diagnose.scope.title"), {
+        exact: true,
+      })
+    ).toHaveCount(0)
+    await expect(samples).toBeInViewport()
+    expect(
+      await dialog.evaluate((el) => el.scrollWidth - el.clientWidth)
+    ).toBeLessThanOrEqual(1)
+    await page.screenshot({
+      path: info.outputPath("active-" + language + ".png"),
+    })
+    run.set({
+      ...run.running,
+      progress: { ...run.progress, sequence: 5, age_ms: 18000 },
+    })
+    await expect(
+      dialog.getByText(progressLabel(language, "stale"))
+    ).toBeVisible({ timeout: 8000 })
+    await page.screenshot({
+      path: info.outputPath("stale-" + language + ".png"),
+    })
+    expect(run.reads()).toBeLessThanOrEqual(3)
+  })
+}
+
+test("narrow detail wraps long evaluator names and keeps the selected trace link", async ({
+  page,
+}) => {
+  const run = await liveProgress(page)
+  const name = "Decision".repeat(16)
+  run.set({
+    ...run.running,
+    quick_run: { agent_uuid: "eino-checkout", trace_ids: [traceId] },
+    progress: {
+      ...run.progress,
+      samples_done: 0,
+      samples_total: 1,
+      checks_done: 0,
+      checks_skipped: 0,
+      checks_total: 1,
+      evaluator_work_ms: 15500,
+      evaluators: [{ ...run.progress.evaluators[0], name, work_ms: 15500 }],
+    },
+  })
+  const dialog = await openExecution(page)
+  await page.setViewportSize({ width: 360, height: 800 })
+  await expect(dialog.getByText(name, { exact: true })).toBeVisible()
+  await expect(dialog.getByText("15.5 s", { exact: true })).toHaveCount(1)
+  await expect(
+    dialog.getByRole("link", { name: new RegExp(traceId) })
+  ).toHaveCount(1)
+  expect(
+    await dialog
+      .locator("dd")
+      .evaluateAll((nodes) =>
+        nodes.every((e) => e.scrollWidth <= e.clientWidth + 1)
+      )
+  ).toBeTruthy()
+})
+
+test("trace discovery leaves the denominator unknown and stops polling at completion", async ({
+  page,
+}, info) => {
+  const run = await liveProgress(page, "zh-CN")
+  run.set({
+    ...run.running,
+    progress: {
+      ...run.progress,
+      stage: "traces",
+      stage_ms: { traces: 23000 },
+      samples_total: null,
+      samples_done: 0,
+      checks_total: null,
+      checks_done: 0,
+      checks_skipped: 0,
+      evaluator_work_ms: 0,
+      evaluators: [],
+    },
+  })
+  const dialog = await openExecution(page, "zh-CN")
+  await expect(
+    dialog.getByText(progressLabel("zh-CN", "traces"), { exact: true }).first()
+  ).toBeVisible()
+  await expect(dialog.getByRole("progressbar")).toHaveCount(0)
+  await page.screenshot({ path: info.outputPath("reading-zh-CN.png") })
+  run.set({ ...run.task, attempt: 2, progress: run.progress })
+  await expect(
+    dialog.getByText(uiText("zh-CN", "diagnose.scope.title"), { exact: true })
+  ).toBeVisible({ timeout: 8000 })
+  await expect(
+    dialog.getByText(progressLabel("zh-CN", "stage"), { exact: true })
+  ).toHaveCount(0)
+  const reads = run.reads()
+  await page.waitForTimeout(3400)
+  expect(run.reads()).toBe(reads)
+})
+
+test("reconnect rejects previous attempts and reordered observations, then clears on access loss", async ({
+  page,
+}) => {
+  const run = await liveProgress(page)
+  const dialog = await openExecution(page)
+  const samples = dialog.getByRole("progressbar")
+  await expect(samples).toHaveAttribute("aria-valuenow", "20")
+  const step = async (next: unknown, code = 200) => {
+    const prior = run.reads()
+    run.set(next, code)
+    await expect.poll(run.reads, { timeout: 7000 }).toBeGreaterThan(prior)
+  }
+  const updated = (
+    attempt: number,
+    sequence: number,
+    samples_done: number
+  ) => ({
+    ...run.running,
+    attempt,
+    progress: { ...run.progress, attempt, sequence, samples_done },
+  })
+  await step(null, 503)
+  await expect(dialog.getByText(progressLabel("en-US", "stale"))).toBeVisible()
+  // Also recover from HTTP 429 (Retry-After) and Django proxy HTTP 400 (code 5001) disconnects.
+  const prior429 = run.reads()
+  run.set(null, 429, { code: 4290, message: "Rate limited" }, { "Retry-After": "1" })
+  await expect.poll(run.reads, { timeout: 7000 }).toBeGreaterThan(prior429)
+  await expect(samples).toHaveAttribute("aria-valuenow", "20")
+  await expect(dialog.getByText(progressLabel("en-US", "stale"))).toBeVisible()
+  const prior5001 = run.reads()
+  run.set(null, 400, { code: 5001, message: "AgentLens request failed" })
+  await expect.poll(run.reads, { timeout: 7000 }).toBeGreaterThan(prior5001)
+  await expect(samples).toHaveAttribute("aria-valuenow", "20")
+  await expect(dialog.getByText(progressLabel("en-US", "stale"))).toBeVisible()
+  await step(updated(1, 100, 99))
+  await expect(samples).toHaveAttribute("aria-valuenow", "20")
+  await step(updated(2, 3, 10))
+  await expect(samples).toHaveAttribute("aria-valuenow", "20")
+  await step(updated(3, 1, 1))
+  await expect(samples).toHaveAttribute("aria-valuenow", "1")
+  await step(null, 403)
+  await expect(
+    dialog.getByText(uiText("en-US", "diagnose.job.task.loadFailed"))
+  ).toBeVisible()
+  await expect(samples).toHaveCount(0)
+})
 
 test("a failed latest execution lookup retries only its row without opening job details", async ({
   page,

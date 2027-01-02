@@ -4,6 +4,7 @@ from pydantic import BaseModel
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.judge_usage import JudgeRequestSummary
+from agentlens.domain.task_progress import AttemptProgress
 from agentlens.domain.task_stats import TaskStats
 from agentlens.web.schemas.common import LocalDateTime
 
@@ -26,3 +27,11 @@ class TaskOut(BaseModel):
     diagnoser_definitions: dict = {}
     gmt_create: LocalDateTime
     gmt_modified: LocalDateTime
+
+
+class ProgressOut(AttemptProgress):
+    age_ms: int
+
+
+class TaskDetailOut(TaskOut):
+    progress: ProgressOut | None = None

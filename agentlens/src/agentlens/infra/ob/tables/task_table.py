@@ -1,11 +1,12 @@
 from datetime import datetime
 
-from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import case, delete, func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agentlens.domain.enums import TaskStatus
 from agentlens.domain.task import Task
+from agentlens.domain.task_progress import AttemptProgress
 from agentlens.domain.task_stats import TaskStats
 from agentlens.infra.ob.models import TaskModel
 from agentlens.infra.ob.trace_write_authority import require_current_trace_writers
@@ -29,6 +30,7 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        attempt_progress=m.attempt_progress,
     )
 
 
@@ -262,11 +264,30 @@ class TaskTable:
                 started_at=now,
                 attempt=TaskModel.attempt + 1,
                 stats=None,
+                attempt_progress=None,
                 gmt_modified=now,
             )
         )
         self.s.commit()
         return r.rowcount > 0
+
+    def publish_progress(self, uuid: str, worker: str, observation: AttemptProgress) -> bool:
+        """Replace one snapshot without extending any scheduling or recovery deadline."""
+        current = TaskModel.attempt_progress
+        result = self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.worker == worker,
+                TaskModel.attempt == observation.attempt,
+                TaskModel.status == TaskStatus.RUNNING.value,
+                or_(current.is_(None), current["sequence"].as_integer() < observation.sequence),
+            )
+            .values(attempt_progress=observation.model_dump(), gmt_modified=TaskModel.gmt_modified)
+            .execution_options(synchronize_session=False)
+        )
+        self.s.commit()
+        return result.rowcount == 1
 
     def defer_dispatched(self, uuid: str, worker: str) -> None:
         self.s.execute(
@@ -293,6 +314,7 @@ class TaskTable:
                 status=TaskStatus.PENDING.value,
                 worker=None,
                 started_at=None,
+                attempt_progress=None,
                 gmt_modified=datetime.now(),
             )
         )
@@ -311,6 +333,7 @@ class TaskTable:
         now = datetime.now()
         values = {
             "status": TaskStatus.SUCCEEDED.value,
+            "attempt_progress": None,
             "finished_at": now,
             "msg": _append_expr(f"succeeded {msg_append}".strip()),
             "gmt_modified": now,
@@ -343,6 +366,7 @@ class TaskTable:
         now = datetime.now()
         values = {
             "status": TaskStatus.FAILED.value,
+            "attempt_progress": None,
             "finished_at": now,
             "msg": _append_expr(f"failed {msg_append}".strip()),
             "gmt_modified": now,
@@ -417,6 +441,7 @@ class TaskTable:
                 status=TaskStatus.FAILED.value,
                 finished_at=now,
                 stats=None,
+                attempt_progress=None,
                 msg=_append_expr("failed attempt limit reached: worker restarted"),
                 gmt_modified=now,
             )
@@ -432,6 +457,7 @@ class TaskTable:
                 status=TaskStatus.PENDING.value,
                 worker=None,
                 stats=None,
+                attempt_progress=None,
                 msg=_append_expr("rescue: worker restarted"),
                 gmt_modified=now,
             )
