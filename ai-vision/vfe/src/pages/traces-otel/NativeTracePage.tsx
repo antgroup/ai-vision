@@ -26,6 +26,7 @@ import {
   GitCompareArrows,
   Info,
   LoaderCircle,
+  Network,
   OctagonAlert,
   SearchX,
   Play,
@@ -98,6 +99,10 @@ import {
 } from "@/agents/traces/TraceSearchBar"
 import { TraceRowDensityToggle } from "@/pages/traces-lf/TraceRowDensityToggle"
 import type { TraceRowDensity } from "@/pages/traces-lf/TraceRowDensityToggle"
+import {
+  MAX_INSIGHTS_TRACES,
+  MIN_INSIGHTS_TRACES,
+} from "@/pages/traces-otel/traceInsightsData"
 
 type TraceViewMode = "trace" | "session"
 type SortField = "timestamp" | "total_tokens" | "duration_ms"
@@ -2834,6 +2839,53 @@ export default function NativeTracePage({
             >
               <GitCompareArrows className="size-3.5" aria-hidden="true" />
               {t("traceCompare.compare")}
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="border-[var(--color-border-labs)] bg-[var(--color-bg-labs)] text-[var(--color-labs)] hover:bg-[var(--color-bg-labs-tag)] hover:text-[var(--color-labs)] focus-visible:ring-[var(--color-border-labs)] dark:hover:bg-[var(--color-bg-labs-tag)]"
+              disabled={
+                checkedIds.length < MIN_INSIGHTS_TRACES ||
+                checkedIds.length > MAX_INSIGHTS_TRACES
+              }
+              title={
+                checkedIds.length < MIN_INSIGHTS_TRACES ||
+                checkedIds.length > MAX_INSIGHTS_TRACES
+                  ? t("traceInsights.needThreeToFiveTraces")
+                  : undefined
+              }
+              onClick={() => {
+                const params = new URLSearchParams({
+                  source_system: "signoz",
+                })
+                for (const id of checkedIds) params.append("trace", id)
+                params.set("baseline", checkedIds[0])
+                // Personal Spaces omit spaceId from the canonical URL.
+                if (searchParams.has("spaceId")) params.set("spaceId", spaceId)
+                const implicitSpaceReturn = params.has("spaceId")
+                  ? null
+                  : new URLSearchParams(searchParams)
+                implicitSpaceReturn?.set("spaceId", spaceId)
+                if (fromTimestamp) params.set("from", fromTimestamp)
+                if (toTimestamp) params.set("to", toTimestamp)
+                navigate(
+                  `/trace/insights?${setAgentProductInSearch(
+                    params.toString(),
+                    agentProduct,
+                    { agentUuid }
+                  )}`,
+                  {
+                    state: {
+                      fromTraceList: true,
+                      implicitSpaceReturnSearch:
+                        implicitSpaceReturn?.toString(),
+                    },
+                  }
+                )
+              }}
+            >
+              <Network className="size-3.5" aria-hidden="true" />
+              {t("traceInsights.action")}
             </Button>
             <Button
               variant="ghost"

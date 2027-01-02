@@ -439,6 +439,14 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     "./builtinDiagnoserPolicy": "components/diagnose/builtinDiagnoserPolicy.ts",
     "./diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
     "../diagnosisResultLabels": "components/diagnose/diagnosisResultLabels.ts",
+    "@/pages/traces-otel/traceInsightsData":
+      "pages/traces-otel/traceInsightsData.ts",
+    "./traceCompareData": "pages/traces-otel/traceCompareData.ts",
+    "@/components/traces-otel/sessionMessages":
+      "components/traces-otel/sessionMessages.ts",
+    "@/components/traces-otel/spanUsage": "components/traces-otel/spanUsage.ts",
+    "@/labs/memory/memoryDisplay": "labs/memory/memoryDisplay.ts",
+    "@/labs/memory/nativeMemory": "labs/memory/nativeMemory.ts",
     "./diagnosisRunLabels": "components/diagnose/diagnosisRunLabels.ts",
   }
   const shells = new Set([

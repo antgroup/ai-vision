@@ -47,6 +47,7 @@ import { MemoryPage } from "@/labs/memory/MemoryPage"
 import { powerContextUrl } from "@/labs/memory/memoryNavigation"
 import { SkillPage } from "@/labs/skill/SkillPage"
 import { TraceComparePage } from "@/pages/traces-otel/TraceComparePage"
+import { TraceInsightsPage } from "@/pages/traces-otel/TraceInsightsPage"
 import { MemoryObservabilityDesignPage } from "@/pages/design/MemoryObservabilityDesignPage"
 
 // eslint-disable-next-line react-refresh/only-export-components
@@ -181,6 +182,10 @@ const routes: RouteObject[] = [
       {
         path: "trace/compare",
         element: <TraceComparePage />,
+      },
+      {
+        path: "trace/insights",
+        element: <TraceInsightsPage />,
       },
       {
         path: "access",

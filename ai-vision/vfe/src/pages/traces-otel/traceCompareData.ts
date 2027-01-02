@@ -63,7 +63,11 @@ import {
 } from "@/labs/skill/skillDisplay"
 
 export type CompareGroup =
-  "conversation" | "decision" | "mcp" | "memory" | "skill"
+  | "conversation"
+  | "decision"
+  | "mcp"
+  | "memory"
+  | "skill"
 
 export interface CompareEnhancedCall {
   group: CompareGroup
@@ -79,6 +83,8 @@ export interface CompareEnhancedCall {
   command: string | null
   /** Verified hit count for memory calls; null for the other groups. */
   hits: number | null
+  /** Service and tool identity from resolveMcpSpanInfo when this span is an MCP call. */
+  mcpIdentity?: { serverId: string | null; toolName: string | null }
   conversation?: Extract<SpanContentModel, { kind: "conversation" }>
   modelPresentation?: ReturnType<typeof getModelSpanPresentation>
   powerContext?: PowerContextSpanInfo & {
@@ -297,6 +303,7 @@ function recognizeSpan(
           description: mcp.description,
           command: null,
           hits: evidence?.hits ?? null,
+          mcpIdentity: { serverId: mcp.serverId, toolName: mcp.toolName },
         }
       }
       return {
@@ -307,6 +314,7 @@ function recognizeSpan(
         description: mcp.description,
         command: null,
         hits: null,
+        mcpIdentity: { serverId: mcp.serverId, toolName: mcp.toolName },
       }
     }
     const skill = resolveSkillSpanInfo(attrs)
@@ -451,9 +459,9 @@ function comparisonMemoryNodes(
     })
 }
 
-function buildSideModel(
+export function buildCompareSideModel(
   detail: NativeTraceDetailResponse,
-  declared: MemorySemanticsByServer
+  declared: MemorySemanticsByServer = {}
 ): CompareSideModel {
   const root = findRootSpan(detail)
   const models = [
@@ -604,8 +612,8 @@ export function buildCompareModel(
   sideBDetail: NativeTraceDetailResponse,
   declared: MemorySemanticsByServer = {}
 ): CompareModel {
-  const sideA = buildSideModel(sideADetail, declared)
-  const sideB = buildSideModel(sideBDetail, declared)
+  const sideA = buildCompareSideModel(sideADetail, declared)
+  const sideB = buildCompareSideModel(sideBDetail, declared)
   return {
     sideA,
     sideB,

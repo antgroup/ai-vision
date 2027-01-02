@@ -42,6 +42,7 @@ function shouldSyncSpaceUrl(pathname: string): boolean {
     pathname === "/dashboard" ||
     pathname === "/trace" ||
     pathname === "/trace/compare" ||
+    pathname === "/trace/insights" ||
     pathname === "/labs/mcp" ||
     pathname === "/labs/memory" ||
     pathname === "/labs/skill" ||

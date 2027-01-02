@@ -12,6 +12,8 @@ export function buildCompareTraceHref(
   params.delete("a")
   params.delete("b")
   params.delete("showMcp")
+  params.delete("trace")
+  params.delete("baseline")
   if (from && to) {
     params.set("from", from)
     params.set("to", to)
