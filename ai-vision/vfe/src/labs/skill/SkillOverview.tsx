@@ -6,28 +6,40 @@ import { errorRateTone, mcpStatusCoverage } from "@/labs/mcp/mcpDisplay"
 
 import { skillProvenanceCounts } from "@/labs/skill/skillDisplay"
 
+import type { SkillFailures } from "./skillFailures"
 import type { SkillOverview as SkillOverviewData } from "./types"
 
 export function SkillOverview({
   overview,
+  failures,
   slowestSkillName,
   slowestP50SkillName,
 }: {
   overview: SkillOverviewData
+  failures: SkillFailures
   slowestSkillName?: string
   slowestP50SkillName?: string
 }) {
   const { t } = useTranslation()
   const hasCalls = overview.calls > 0
   const provenance = skillProvenanceCounts(overview)
-  const failedReads = overview.failedReads ?? 0
-  const recordSummary = [
-    hasCalls &&
-      (provenance
-        ? t("labs.skill.provenance.counts", provenance)
-        : t("labs.skill.provenance.unknownTotals")),
-    failedReads > 0 &&
-      t("labs.skill.provenance.failedReads", { count: failedReads }),
+  const failureHint = (kind: keyof SkillFailures) => {
+    const { names, total, complete } = failures[kind]
+    if (total === 0 && complete) return undefined
+    return t(`labs.skill.topic.${kind}Summary`, {
+      events: total?.toLocaleString() ?? "—",
+      skills: complete ? names.size : names.size ? `≥${names.size}` : "—",
+    })
+  }
+  const readSummary = failureHint("reads")
+  const source = !hasCalls
+    ? undefined
+    : provenance
+      ? t("labs.skill.provenance.counts", provenance)
+      : t("labs.skill.provenance.unknownTotals")
+  const errorSummary = [
+    failureHint("calls"),
+    mcpStatusCoverage({ ...overview, errors: undefined }, t),
   ]
     .filter(Boolean)
     .join(" · ")
@@ -38,14 +50,16 @@ export function SkillOverview({
       items={[
         {
           label: t("labs.skill.provenance.records"),
-          value: overview.calls.toLocaleString(),
-          hint: recordSummary || undefined,
-          help: t("labs.skill.provenance.help"),
+          value: overview.calls?.toLocaleString() ?? "—",
+          hint: readSummary ?? source,
+          help: [readSummary && source, t("labs.skill.provenance.help")]
+            .filter(Boolean)
+            .join("\n\n"),
         },
         {
           label: t("labs.skill.provenance.errorRate"),
           value: hasCalls ? formatPercent(overview.errorRate) : "—",
-          hint: mcpStatusCoverage(overview, t),
+          hint: errorSummary || undefined,
           tone: hasCalls ? errorRateTone(overview.errorRate) : "default",
         },
         {

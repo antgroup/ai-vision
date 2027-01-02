@@ -45,6 +45,7 @@ import {
   skillQueryErrorCode,
   skillTraceHref,
 } from "@/labs/skill/skillDisplay"
+import { skillFailures } from "@/labs/skill/skillFailures"
 import type {
   SkillCallRef,
   SkillLoadState,
@@ -197,6 +198,10 @@ export function SkillPage() {
     () => new Map(observedStats.map((stat) => [stat.name, stat])),
     [observedStats]
   )
+  const failures = useMemo(
+    () => skillFailures(statByName, data?.overview),
+    [statByName, data?.overview]
+  )
   const observedIds = useMemo(
     () => new Set(observedStats.map((stat) => stat.name)),
     [observedStats]
@@ -218,8 +223,12 @@ export function SkillPage() {
       value === "all" ||
       (value === "observed" && !!stat) ||
       (value === "imported" && statsState === "ready" && !!config && !stat) ||
-      (value === "error" && !!(stat?.errors || stat?.failedReads)) ||
-      (value === "inferred" && !!(provenance?.inferred || stat?.failedReads)) ||
+      ((value === "error" || value === "readError") &&
+        failures.reads.names.has(name)) ||
+      ((value === "error" || value === "callError") &&
+        failures.calls.names.has(name)) ||
+      (value === "inferred" &&
+        (!!provenance?.inferred || failures.reads.names.has(name))) ||
       (value === "reported" && !!provenance?.reported)
     )
   }
@@ -228,6 +237,8 @@ export function SkillPage() {
     "observed",
     "imported",
     "error",
+    "readError",
+    "callError",
     "inferred",
     "reported",
   ]
@@ -384,6 +395,7 @@ export function SkillPage() {
             {data ? (
               <SkillOverview
                 overview={data.overview}
+                failures={failures}
                 slowestSkillName={slowest((stat) => stat.p95Ms)}
                 slowestP50SkillName={slowest((stat) => stat.p50Ms)}
               />

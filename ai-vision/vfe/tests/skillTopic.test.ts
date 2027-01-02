@@ -3,6 +3,44 @@ import { readFileSync } from "node:fs"
 import test from "node:test"
 import ts from "typescript"
 import * as batchCollision from "../src/components/labs/shared/localImportBatchCollision.ts"
+import { skillFailures } from "../src/labs/skill/skillFailures.ts"
+
+test("failure categories use full-window counts and distinct catalogue names", () => {
+  const a = { failedReads: 2, errors: 0, calls: 0 }
+  const b = { failedReads: 0, errors: 1, calls: 4 }
+  const c = { failedReads: 1, errors: 1, calls: 1 }
+  const rows = new Map([
+    ["A", a],
+    ["B", b],
+    ["C", c],
+    ["C", c],
+  ])
+  const { reads, calls } = skillFailures(rows)
+  assert.equal(reads.total, 3)
+  assert.equal(calls.total, 2)
+  assert.deepEqual([...reads.names], ["A", "C"])
+  assert.deepEqual([...calls.names], ["B", "C"])
+  assert.equal(new Set([...reads.names, ...calls.names]).size, 3)
+  assert.equal(a.calls, 0)
+})
+
+test("missing counts do not prove zero failures or a known number of affected skills", () => {
+  const rows = new Map([
+    ["A", { failedReads: 2, errors: Number.NaN }],
+    ["B", { failedReads: -1, errors: 1 }],
+    ["C", {}],
+  ])
+  const { reads, calls } = skillFailures(rows, { errors: 3 })
+  assert.equal(reads.total, null)
+  assert.equal(reads.complete, false)
+  assert.deepEqual([...reads.names], ["A"])
+  assert.equal(calls.total, 3)
+  assert.equal(calls.complete, false)
+  assert.deepEqual([...calls.names], ["B"])
+  const empty = skillFailures(new Map(), { skillCount: 1 })
+  assert.equal(empty.reads.total, null)
+  assert.equal(empty.calls.total, null)
+})
 
 function remoteFixture(
   count: number,
