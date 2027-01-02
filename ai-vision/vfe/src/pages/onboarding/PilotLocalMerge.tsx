@@ -21,7 +21,6 @@ function preview(
   source: string,
   config: string,
   replace: boolean,
-  http: boolean,
   captureEdited: boolean,
   selectedClient?: string
 ) {
@@ -31,7 +30,6 @@ function preview(
         source,
         config,
         replace,
-        http,
         captureEdited,
         selectedClient
       ),
@@ -49,7 +47,6 @@ export function PilotLocalMerge({
   platform,
   appId,
   selectedClient,
-  http,
   captureEdited,
   onSourceChange,
   children,
@@ -58,7 +55,6 @@ export function PilotLocalMerge({
   platform: PilotGuidePlatform
   appId: string
   selectedClient?: string
-  http: boolean
   captureEdited: boolean
   onSourceChange: (text: string) => void
   children: (output: string | null, hasInput: boolean) => React.ReactNode
@@ -79,7 +75,7 @@ export function PilotLocalMerge({
       : "~/.loongsuite-pilot/config.json"
   const { result, error, affectedApp } =
     source.trim() && config
-      ? preview(source, config, replace, http, captureEdited, selectedClient)
+      ? preview(source, config, replace, captureEdited, selectedClient)
       : {}
   const hasInput = reading || failed || Boolean(source.trim())
   const output = hasInput ? (result?.output ?? null) : config

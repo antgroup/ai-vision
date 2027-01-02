@@ -7546,11 +7546,11 @@
       "windows": "Paste the path in the File name field and press Enter."
     },
     "install": "Check environment and install Pilot",
-    "existing": "Already using Pilot?",
+    "existing": "Already have a Pilot configuration?",
     "pasteAction": "Paste configuration",
     "preview": "Preview configuration",
     "first": "Save the copy as config.json and restart Pilot. Merge any existing file first to preserve other apps.",
-    "help": "Skip for a new setup. Merging stays in your browser and never uploads or changes the original.",
+    "help": "Select your existing config.json to keep the apps you chose during installation. Skip this step only if you have no file. Your browser merges the file locally without uploading or changing it.",
     "choose": "Choose configuration file",
     "same": "Configuration already matches. No changes needed.",
     "access": "Empty or unreadable file. Choose another file.",
@@ -7572,17 +7572,14 @@
     "start": "{{app}} will stay connected and start collecting input and output content.",
     "stop": "{{app}} will stay connected and stop collecting input and output content.",
     "moved": "New data from {{app}} will go to this AI Vision project instead of the previous one.",
-    "reportOn": "Dashboard reporting will turn on for every app in this Pilot instance.",
-    "reportOff": "Dashboard reporting will turn off for every app in this Pilot instance.",
+    "reportOn": "Dashboard reporting will start for this Pilot instance.",
+    "reportOff": "The merge keeps Dashboard reporting off for this file. Trace collection continues.",
     "protect": "The file contains a key. Do not share it.",
     "other": "Another app",
     "save": "Back up the original and check for changes. Replace its entire contents, save and restart Pilot. Do not share the credentials."
   },
   "pilotOnboarding": {
-    "supplementalHttp": "Enable dashboard statistics",
-    "supplementalHttpHelp": "Pilot sends events over HTTP to track sessions, model calls, and token usage. Without these events, the dashboard may be empty, but agent trace collection continues.",
-    "httpNoteLabel": "Note:",
-    "httpNote": "This setting applies to all apps in this Pilot instance. Events may include file paths.",
+    "httpNote": "Dashboard reporting applies to all apps in this Pilot instance. Events may include file paths. Other apps use their own content settings.",
     "checkPilotTitle": "Check Pilot",
     "checkAgentTitle": "Check {{name}}",
     "checkSelectedAgentTitle": "Check your integration",
@@ -7653,7 +7650,7 @@
         "unix": "On the machine that runs {{name}}, open a terminal and run the official Pilot installer command below.",
         "windows": "On the machine that runs {{name}}, open PowerShell and run the official Pilot installer command below."
       },
-      "installResult": "The installer defaults to the latest release of LoongSuite Pilot. If it lists {{name}}, select it. After installation, configure reporting to AI Vision."
+      "installResult": "The installer uses the latest release of LoongSuite Pilot. For a new installation, select only {{name}} if listed. Connect additional apps one at a time."
     },
     "marketDescription": "Send task traces to the current AI Vision space through LoongSuite Pilot",
     "windowsInstallHelp": "Open PowerShell as the same user who runs the app and run the command below.",
