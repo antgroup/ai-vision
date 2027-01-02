@@ -134,10 +134,11 @@ def validate_payload(rootfs, component):
         entrypoint.write_bytes(original.replace(b"\ncd /app\n", b"\ncd /opt/aivision/backend\n"))
 
 
-def stage_images(rootfs, images):
-    for component, identity in images.items():
-        source = identity["config_id"]
-        container_id = subprocess.check_output(["docker", "create", "--entrypoint", "/bin/false", source], text=True).strip()
+def stage_images(rootfs, sources):
+    for component, source in sources.items():
+        container_id = subprocess.check_output(
+            ["docker", "create", "--pull=never", "--entrypoint", "/bin/false", source], text=True
+        ).strip()
         try:
             with subprocess.Popen(["docker", "export", container_id], stdout=subprocess.PIPE) as export:
                 try:

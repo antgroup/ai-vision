@@ -312,6 +312,24 @@ def preparation_source():
     return subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
 
 
+def local_sources(images, architecture, base_layers):
+    sources = {}
+    for name, identity in images.items():
+        # containerd 以索引或清单摘要寻址。经典镜像库离线导入后可能只保留配置 ID。
+        source = identity["reference"]
+        try:
+            local = inspect_image(source)
+        except subprocess.CalledProcessError:
+            source = identity["config_id"]
+            local = inspect_image(source)
+        if (local["Id"], local["Os"], local["Architecture"]) != (identity["config_id"], "linux", architecture):
+            raise ValueError(f"local image differs from the selected candidate platform: {name}")
+        if name in {"aivision-be", "agentlens"} and local["RootFS"]["Layers"][:len(base_layers)] != base_layers:
+            raise ValueError(f"source service does not share the pinned Python runtime: {name}")
+        sources[name] = source
+    return sources
+
+
 def prepare_daily(args):
     from daily import BASE, PROFILE, candidate, file_digest, image_configs, stage_images, stage_metadata
 
@@ -336,18 +354,13 @@ def prepare_daily(args):
     if ((base["Os"], base["Architecture"]) != ("linux", architecture)
             or not known_python.intersection(base["RepoDigests"] or [])):
         raise ValueError("use the local copy of the pinned source-compatible Python runtime")
-    for name, identity in images.items():
-        local = inspect_image(identity["config_id"])
-        if (local["Id"], local["Os"], local["Architecture"]) != (identity["config_id"], "linux", architecture):
-            raise ValueError(f"local image differs from the selected candidate platform: {name}")
-        if name in {"aivision-be", "agentlens"} and local["RootFS"]["Layers"][:len(base_layers)] != base_layers:
-            raise ValueError(f"source service does not share the pinned Python runtime: {name}")
+    sources = local_sources(images, architecture, base_layers)
     context.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix="aiv-all-in-one-daily-", dir=context.parent) as temp:
         staged = Path(temp) / "context"
         staged.mkdir()
         rootfs = staged / "rootfs"
-        stage_images(rootfs, images)
+        stage_images(rootfs, sources)
         stage_metadata(rootfs, args.daily_assets, manifest)
         for path, name in ((args.supervisor, "aivision-all-in-one"), (args.db_owner, "aivision-seekdb")):
             destination = rootfs / "usr/local/bin" / name
@@ -465,7 +478,35 @@ def verify_context(context):
 
 
 def inspect_image(reference):
-    return json.loads(subprocess.check_output(["docker", "image", "inspect", reference]))[0]
+    image = json.loads(subprocess.check_output(["docker", "image", "inspect", reference], stderr=subprocess.PIPE))[0]
+    if (image.get("Descriptor") or {}).get("digest") != image["Id"]:
+        return image
+    # containerd 的 Id 可能指向清单或索引。按不可变标识读取配置，不能再次按可变标签解析。
+    descriptor = image["Id"]
+    manifest = None
+    configs = {}
+    with subprocess.Popen(["docker", "image", "save", descriptor], stdout=subprocess.PIPE) as saved:
+        with tarfile.open(fileobj=saved.stdout, mode="r|", bufsize=1024 * 1024) as archive:
+            for entry in archive:
+                if not entry.isreg() or entry.size > 1024 * 1024:
+                    continue
+                if entry.name == "manifest.json":
+                    if manifest is not None:
+                        raise ValueError("duplicate Docker image manifest")
+                    manifest = json.load(archive.extractfile(entry))
+                elif entry.name.startswith("blobs/sha256/"):
+                    # 只保留摘要。镜像层和配置内容都不写入回执。
+                    digest = hashlib.sha256(archive.extractfile(entry).read()).hexdigest()
+                    if entry.name == "blobs/sha256/" + digest:
+                        configs[entry.name] = "sha256:" + digest
+        while saved.stdout.read(1024 * 1024):
+            pass
+        if saved.wait() != 0:
+            raise ValueError("docker image save failed")
+    if (not isinstance(manifest, list) or len(manifest) != 1 or not isinstance(manifest[0], dict)
+            or not isinstance(manifest[0].get("Config"), str) or manifest[0]["Config"] not in configs):
+        raise ValueError("cannot verify a unique Docker image config")
+    return {**image, "Id": configs[manifest[0]["Config"]]}
 
 
 def require_local_base(reference, architecture):
