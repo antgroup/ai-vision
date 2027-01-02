@@ -1124,3 +1124,231 @@ test("trace wall time requires complete valid bounds, preserving an explicit zer
     null
   )
 })
+
+const { projectDependencies, compareDependencies } = load<
+  typeof import("../src/pages/traces-otel/traceDependencies.ts")
+>("pages/traces-otel/traceDependencies.ts")
+
+const insightScope = { spaceId: "space-a", agentUuid: "agent-a" }
+function dependencyTrace(id: string, names: string[], scene = "help") {
+  const spans = names.map((name, i) => ({
+    ...mkSpan({
+      startMs: 10 * i,
+      spanId: id + "-" + i,
+      attrs: {
+        "agentic.tool.raw_name": name,
+      },
+    }),
+    trace_id: id,
+    resource: {
+      "ant.agent.scene": scene,
+      "aivision.space.id": "space-a",
+      "aivision.agent.id": "agent-a",
+    },
+  }))
+  return { ...mkDetail(spans), traceId: id }
+}
+function sample(id: string, ...names: string[]) {
+  const value = projectDependencies(
+    insightScope,
+    id,
+    dependencyTrace(id, names)
+  )
+  assert.ok(value)
+  return value
+}
+const docs = "mcp__docs__search"
+const crm = "mcp__crm__search"
+
+test("only selected MCP paths contribute and switching baseline reverses changes", () => {
+  const items = new Map([
+    ["A", sample("A", docs, docs)],
+    ["B", sample("B", docs, crm)],
+    ["C", sample("C", docs)],
+    ["D", sample("D", docs, crm)],
+  ])
+  const fromC = compareDependencies(["A", "B", "C"], "C", items)
+  assert.equal(fromC.coverage, 3)
+  assert.equal(fromC.pause, null)
+  assert.deepEqual(
+    fromC.rows.map((row) => [row.server, row.tool, row.total]),
+    [
+      ["docs", "search", 4],
+      ["crm", "search", 1],
+    ]
+  )
+  assert.deepEqual(
+    fromC.rows[0].cells.map((cell) => cell?.change),
+    [1, 0, 0]
+  )
+  assert.deepEqual(fromC.rows[0].cells[0]?.calls, ["A-0", "A-1"])
+  assert.deepEqual(
+    fromC.rows[1].cells.map((cell) => cell?.change),
+    [0, "newService", 0]
+  )
+  const fromB = compareDependencies(["A", "B", "C"], "B", items)
+  assert.deepEqual(
+    fromB.rows[1].cells.map((cell) => cell?.change),
+    ["missingService", 0, "missingService"]
+  )
+  const fromA = compareDependencies(["A", "B", "C"], "A", items)
+  assert.deepEqual(
+    fromA.rows[0].cells.map((cell) => cell?.change),
+    [0, -1, -1]
+  )
+})
+
+test("additional tools in a service and literal dots never collapse into a new service", () => {
+  const items = new Map([
+    [
+      "A",
+      sample(
+        "A",
+        docs,
+        "mcp__docs__archive.search",
+        "mcp__docs.archive__search"
+      ),
+    ],
+    ["B", sample("B", "shell")],
+    ["C", sample("C", docs)],
+  ])
+  const result = compareDependencies(["A", "B", "C"], "C", items)
+  assert.equal(result.rows.length, 3)
+  assert.equal(
+    result.rows.find((row) => row.tool === "archive.search")?.cells[0]?.change,
+    "newTool"
+  )
+  assert.equal(
+    result.rows.find((row) => row.server === "docs.archive")?.cells[0]?.change,
+    "newService"
+  )
+  assert.equal(result.rows[0].cells[1]?.change, "missingService")
+  const reverse = compareDependencies(["A", "B", "C"], "A", items)
+  assert.equal(
+    reverse.rows.find((row) => row.tool === "archive.search")?.cells[2]?.change,
+    "missingTool"
+  )
+})
+
+test("coverage keeps unknown cells distinct from zero and never switches the baseline silently", () => {
+  const items = new Map([
+    ["A", sample("A", docs)],
+    ["C", sample("C", crm)],
+    ["D", sample("D", crm)],
+  ])
+  const selected = ["A", "B", "C"]
+  const result = compareDependencies(selected, "C", items)
+  assert.equal(result.coverage, 2)
+  assert.equal(result.rows[0].cells[1], null)
+  for (const id of ["B", "D"]) {
+    const missing = compareDependencies(selected, id, items)
+    assert.equal(missing.pause, "chooseBaseline")
+    assert.deepEqual(missing.rows, [])
+  }
+  for (const ids of [
+    ["A", "B"],
+    ["A", "A", "C"],
+    ["A", "B", "C", "D", "E", "F"],
+  ])
+    assert.throws(() => compareDependencies(ids, "A", items))
+  assert.equal(
+    compareDependencies([...selected, "D", "E"], "A", items).coverage,
+    3
+  )
+})
+
+test("discard incomplete, ambiguous and out-of-scope evidence", () => {
+  const input = dependencyTrace("A", [docs])
+  const first = input.spans[0]
+  for (const detail of [
+    { ...input, traceId: "B" },
+    { ...input, meta: { complete: false } },
+    { ...input, meta: { complete: true, expectedSpanCount: 2 } },
+    { ...input, view: "outline" as const },
+    { ...input, spans: [] },
+    { ...input, spans: [first, first] },
+    { ...input, spans: [{ ...first, span_id: "" }] },
+    { ...input, spans: [{ ...first, trace_id: "B" }] },
+    {
+      ...input,
+      spans: [{ ...first, resource: { "aivision.agent.id": "agent-b" } }],
+    },
+    {
+      ...input,
+      spans: [{ ...first, resource: { "aivision.space.id": "space-b" } }],
+    },
+    {
+      ...input,
+      spans: [{ ...first, attributes: { "agentic.tool.type": "mcp" } }],
+    },
+  ]) {
+    assert.equal(projectDependencies(insightScope, "A", detail), null)
+  }
+  assert.equal(
+    projectDependencies({ ...insightScope, scene: "other" }, "A", input),
+    null
+  )
+  const mismatch = new Map([
+    ["A", sample("A", docs)],
+    ["B", sample("B", crm)],
+    [
+      "C",
+      projectDependencies(
+        insightScope,
+        "C",
+        dependencyTrace("C", [docs], "other")
+      ),
+    ],
+  ])
+  assert.equal(
+    compareDependencies(["A", "B", "C"], "C", mismatch).pause,
+    "sceneMismatch"
+  )
+})
+
+test("count actual MCP calls using the shared resolver and discard content", () => {
+  const input = dependencyTrace("A", [docs, docs, docs, "shell"])
+  input.spans[0].attributes = {
+    "pilot.tool.outcome": "blocked",
+    "agentic.tool.raw_name": docs,
+  }
+  input.spans[1].attributes = {
+    "pilot.tool.outcome": "cancelled",
+    "agentic.tool.raw_name": docs,
+  }
+  input.spans[2].attributes = {
+    "gen_ai.tool.namespace": "mcp__docs",
+    "gen_ai.tool.name": "search",
+    "gen_ai.tool.call.arguments": "private",
+  }
+  const item = projectDependencies(insightScope, "A", input)
+  assert.ok(item)
+  assert.deepEqual(
+    [...item.paths.values()],
+    [{ server: "docs", tool: "search", calls: ["A-2"] }]
+  )
+})
+
+test("ignore valid MCP discovery spans such as tools/list without marking trace unavailable", () => {
+  const input = dependencyTrace("A", [docs])
+  const discovery = {
+    ...input.spans[0],
+    span_id: "A-discovery",
+    name: "tools/list",
+    attributes: {
+      "gen_ai.span.kind": "MCP",
+      "mcp.server.name": "docs",
+      "mcp.method.name": "tools/list",
+    },
+  }
+  const item = projectDependencies(insightScope, "A", {
+    ...input,
+    spans: [input.spans[0], discovery],
+    meta: { complete: true, expectedSpanCount: 2 },
+  })
+  assert.ok(item)
+  assert.deepEqual(
+    [...item.paths.values()],
+    [{ server: "docs", tool: "search", calls: ["A-0"] }]
+  )
+})

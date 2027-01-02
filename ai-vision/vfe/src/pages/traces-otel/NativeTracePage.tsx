@@ -37,6 +37,7 @@ import { Checkbox } from "@/components/ui/checkbox"
 import { Button } from "@/components/ui/button"
 import { useUser } from "@/contexts/UserContext"
 import { TraceDiagnosisDialog } from "@/components/diagnose/TraceDiagnosisDialog"
+import { ArchitectureInsights } from "./ArchitectureInsights"
 import { Badge } from "@/components/ui/badge"
 import { Skeleton } from "@/components/ui/skeleton"
 import {
@@ -1753,14 +1754,21 @@ export default function NativeTracePage({
     traceId: string
     spanId: string
   } | null>(null)
+  const [insights, setInsights] = useState<{
+    ids: string[]
+    from: string
+    to: string
+  } | null>(null)
   if (checkedTraces.scope !== diagnosisScope) {
     setCheckedTraces({ scope: diagnosisScope, ids: [] })
     setDiagnosisRun(null)
+    setInsights(null)
   }
   const diagnosisEnabled =
     sourceSystem === "signoz" && !!agentUuid && !!user?.user_uuid
   const checkedIds =
     checkedTraces.scope === diagnosisScope ? checkedTraces.ids : []
+  const multi = checkedIds.length >= 3
   const openDiagnosis = (ids: string[]) => {
     if (diagnosisEnabled && ids.length > 0 && ids.length <= 10) {
       setDiagnosisSource(null)
@@ -2796,13 +2804,23 @@ export default function NativeTracePage({
               size="sm"
               variant="outline"
               className="border-[var(--color-border-labs)] bg-[var(--color-bg-labs)] text-[var(--color-labs)] hover:bg-[var(--color-bg-labs-tag)] hover:text-[var(--color-labs)] focus-visible:ring-[var(--color-border-labs)] dark:hover:bg-[var(--color-bg-labs-tag)]"
-              disabled={checkedIds.length !== 2}
+              disabled={checkedIds.length < 2 || checkedIds.length > 5}
               title={
-                checkedIds.length !== 2
-                  ? t("traceCompare.needTwoTraces")
-                  : undefined
+                checkedIds.length > 5
+                  ? t("architectureInsights.limit")
+                  : checkedIds.length < 2
+                    ? t("traceCompare.needTwoTraces")
+                    : undefined
               }
               onClick={() => {
+                if (multi) {
+                  setInsights({
+                    ids: checkedIds,
+                    from: fromTimestamp,
+                    to: toTimestamp,
+                  })
+                  return
+                }
                 const params = new URLSearchParams({
                   a: checkedIds[0],
                   b: checkedIds[1],
@@ -2833,7 +2851,7 @@ export default function NativeTracePage({
               }}
             >
               <GitCompareArrows className="size-3.5" aria-hidden="true" />
-              {t("traceCompare.compare")}
+              {t(multi ? "architectureInsights.title" : "traceCompare.compare")}
             </Button>
             <Button
               variant="ghost"
@@ -2850,6 +2868,25 @@ export default function NativeTracePage({
           </div>
         </section>
       ) : null}
+
+      {insights && agentUuid && user?.user_uuid && (
+        <ArchitectureInsights
+          {...insights}
+          userUuid={user.user_uuid}
+          spaceId={spaceId}
+          agentUuid={agentUuid}
+          agentProduct={agentProduct}
+          scene={listFilters.scene}
+          open={!selectedTraceId}
+          onClose={() => setInsights(null)}
+          onInspect={(id, span) =>
+            navigateToTrace(id, span, null, {
+              from: insights.from,
+              to: insights.to,
+            })
+          }
+        />
+      )}
 
       <NativeTraceDetail
         spaceId={spaceId}

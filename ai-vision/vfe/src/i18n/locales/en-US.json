@@ -6943,6 +6943,23 @@
     "callList_one": "Call list ({{count}})",
     "callList_other": "Call list ({{count}})"
   },
+  "architectureInsights": {
+    "title": "Architecture Insights",
+    "limit": "Select 3 to 5 traces for Architecture Insights",
+    "coverage": "Loaded {{loaded}}/{{total}} traces",
+    "baseline": "Baseline",
+    "chooseBaseline": "The baseline is unavailable. Select another trace.",
+    "sceneMismatch": "Select traces from the same scenario.",
+    "empty": "No MCP calls found.",
+    "path": "MCP service and tool",
+    "total": "Total calls",
+    "unavailable": "Unavailable",
+    "newService": "New service",
+    "newTool": "New tool",
+    "missingService": "Missing service",
+    "missingTool": "Missing tool",
+    "source": "Trace {{letter}} · {{path}} ({{calls}})"
+  },
   "traceCompare": {
     "compare": "Compare",
     "needTwoTraces": "Select exactly 2 traces to compare",
