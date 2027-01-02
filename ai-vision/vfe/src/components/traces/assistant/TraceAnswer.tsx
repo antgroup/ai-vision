@@ -214,7 +214,14 @@ export function TraceAnswer({
           {restLines ? `\n${restLines}` : null}
         </p>
       )}
-      <InsightResults answer={answer} total={rows.length} />
+      <InsightResults
+        answer={answer}
+        total={rows.length}
+        onInspect={(ref) => {
+          const row = rows[ref - 1]
+          if (row) onInspect(row.id)
+        }}
+      />
       {scope !== "spans" &&
         (topic === "errors" ||
           topic === "overview" ||

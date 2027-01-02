@@ -1,7 +1,17 @@
 import assert from "node:assert/strict"
 import { readFileSync } from "node:fs"
 import test from "node:test"
-import { analyze } from "../src/components/traces/assistant/analysis.ts"
+import {
+  analyze,
+  modelRows,
+} from "../src/components/traces/assistant/analysis.ts"
+import type { LangfuseObservation } from "../src/agents/types/langfuse.ts"
+import type { OTelSpan } from "../src/components/traces-otel/types.ts"
+import {
+  nativeSpans,
+  langfuseSpans,
+} from "../src/components/traces/assistant/evidence.ts"
+import { toolFailureRuns } from "../src/components/traces/assistant/toolRuns.ts"
 import type { EvidenceRow } from "../src/components/traces/assistant/evidence.ts"
 import {
   archivedMeasures,
@@ -163,4 +173,131 @@ test("localized starters still resolve on reuse without persisting sample-specif
     }
     assert.equal(insightFor(insightQuestion("coverage", translate)), "coverage")
   }
+})
+
+function calls(...labels: string[]): OTelSpan[] {
+  const stamp = (n: number) => String(1792108800000000000n + BigInt(n))
+  return [
+    {
+      trace_id: "trace",
+      span_id: "root",
+      name: "root",
+      start_time_unix_nano: stamp(0),
+      end_time_unix_nano: stamp(10000),
+    },
+    ...labels.map((label, index) => ({
+      trace_id: "trace",
+      parent_span_id: "root",
+      span_id: "private-" + index,
+      name: label[0],
+      resource: { "service.name": "private-service" },
+      start_time_unix_nano: stamp(2 * index + 1),
+      end_time_unix_nano: stamp(2 * index + 2),
+      attributes: { "gen_ai.span.kind": "TOOL", "gen_ai.tool.name": label[0] },
+      status: { code: label.slice(1) || "ERROR", message: "" },
+    })),
+  ]
+}
+
+test("keep tool error totals, cite every member and only its immediate successful sibling", async () => {
+  const spans = calls("A", "A", "AOK", "B", "A").reverse()
+  const data = nativeSpans(spans)
+  const snapshot = await run(data)
+  assert.equal(data[1].startMs, data[2].startMs) // safe order requires integer nanoseconds
+  const group = snapshot.groups.find((g) => g.label === "A")!
+  assert.equal(group.errors, 3)
+  assert.deepEqual(group.errorRefs, [2, 3, 6])
+  assert.deepEqual(group.runs, [{ failures: [2, 3], nextSuccess: 4 }])
+  assert.doesNotMatch(JSON.stringify(data), /private-service/)
+  assert.doesNotMatch(
+    JSON.stringify(modelRows(data, snapshot, "Which tools failed?")),
+    /toolSequence|private-/
+  )
+  for (const question of [
+    "Which tools failed consecutively?",
+    "哪些工具连续失败？",
+    "連続して失敗したツールは？",
+  ]) {
+    const answer = answerLocally({
+      question,
+      scope: "spans",
+      rows: data,
+      stats: snapshot,
+      t,
+    })
+    assert.deepEqual(answer.breakdown?.groups, [group], question)
+    assert.deepEqual(answer.refs, [2, 3, 6])
+    assert.doesNotMatch(
+      archivedMeasures(answer, data.length, t).join(" "),
+      /private-|nextSuccess/
+    )
+  }
+  const long = nativeSpans(
+    calls("A", "A", "A", "A", "A", "A", "AOK", "A", "A", "BOK")
+  )
+  assert.deepEqual(toolFailureRuns(long).get("A"), [
+    { failures: [2, 3, 4, 5, 6, 7], nextSuccess: 8 },
+    { failures: [9, 10] },
+  ])
+})
+
+test("same-name calls require ordered siblings, a known service and explicit outcomes", () => {
+  const [root, a, b, success] = calls("A", "A", "AOK")
+  function detect(...items: OTelSpan[]) {
+    return toolFailureRuns(nativeSpans([root, ...items])).size
+  }
+  assert.equal(toolFailureRuns(nativeSpans(calls("A", "B", "A"))).size, 0)
+  assert.equal(toolFailureRuns(nativeSpans(calls("A", "AUNSET", "A"))).size, 0)
+  assert.equal(toolFailureRuns(nativeSpans([root, a, b], true)).size, 0)
+  assert.equal(detect({ ...a, resource: {} }, { ...b, resource: {} }), 0)
+  assert.equal(detect(a, { ...b, parent_span_id: "other" }), 0)
+  assert.equal(detect(a, { ...b, resource: { "service.name": "other" } }), 0)
+  assert.equal(detect(a, { ...b, span_id: a.span_id }), 0)
+  assert.equal(
+    detect(a, { ...b, start_time_unix_nano: a.start_time_unix_nano }),
+    0
+  )
+  assert.equal(detect({ ...a, end_time_unix_nano: b.end_time_unix_nano }, b), 0)
+  assert.equal(detect(a, b, { ...success, start_time_unix_nano: undefined }), 0)
+  assert.equal(detect({ ...a, end_time_unix_nano: undefined }, b), 0)
+  assert.equal(
+    detect({ ...a, end_time_unix_nano: undefined, duration_nano: 1 }, b),
+    1
+  )
+  assert.equal(
+    detect({ ...a, end_time_unix_nano: b.start_time_unix_nano }, b),
+    1
+  )
+  assert.equal(
+    detect(a, b, { ...success, start_time_unix_nano: b.start_time_unix_nano }),
+    0
+  )
+  const nested = calls("B", "A", "A", "A")
+  nested[1].end_time_unix_nano = nested[4].end_time_unix_nano
+  assert.equal(toolFailureRuns(nativeSpans(nested)).size, 0)
+})
+
+test("Langfuse tools use service metadata locally and stop at unresolved parents", () => {
+  const records = ["root", "a", "b", "c"].map(
+    (id, i) =>
+      ({
+        id,
+        traceId: "trace",
+        parentObservationId: i ? "root" : null,
+        type: i ? "TOOL" : "SPAN",
+        metadata: { "attributes.service.name": "private-service" },
+        name: "search",
+        level: i === 1 || i === 2 ? "ERROR" : "DEFAULT",
+        statusCode: i === 3 ? "OK" : undefined,
+        startTime: new Date(1700000000000 + 20 * i).toISOString(),
+        endTime: new Date(1700000000010 + 20 * i).toISOString(),
+      }) as LangfuseObservation
+  )
+  const data = langfuseSpans(records)
+  assert.deepEqual(toolFailureRuns(data).get("search"), [
+    { failures: [2, 3], nextSuccess: 4 },
+  ])
+  assert.doesNotMatch(JSON.stringify(data), /private-service/)
+  records[2].parentMissing = true
+  assert.equal(toolFailureRuns(langfuseSpans(records)).size, 0)
 })
