@@ -367,3 +367,101 @@ Implemented under the current user authorization after review of this decision. 
 limited to record time predicates, proxy defaults and the fixed-Task frontend request. No artificial
 wide dates, collector limits, TaskStats semantics or source Trace data are changed. Targeted tests
 first reproduced the implicit-window and overwritten-endpoint failures, then passed after the fix.
+
+## diagnosis-record-query-contract@20270101-0558
+
+**Page the complete set of matching logical diagnosis records**
+
+```yaml
+record_id: diagnosis-record/query-contract@20270101-0558
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2027-01-01T05:58+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - diagnosis-record/query-contract@20261028-1518
+related_records:
+  - diagnosis-record/verdict-derivation@20260823-1933
+  - metric-result/evidence@20260823-1933
+  - executor/result-parsing@20260823-1933
+affected_objects:
+  - http-api
+  - security
+  - trace-retrieval
+canonical_doc: docs/api.md
+```
+
+### Background
+
+One logical record can have retries and multiple feedback spans. Truncating the input at
+50,000 physical rows before deduplication can discard both entire records and the version
+that supersedes a pending review. This makes the reported total and deep pages unreliable.
+
+### Decision
+
+- Require one or more Job UUIDs. With a nonempty Task UUID and no dates, query the retained
+  batch without an implicit time range. Otherwise use the last seven days by default and
+  preserve either explicit endpoint. Apply the half-open interval to target creation time.
+  Scan write periods from the effective start through now to include delayed feedback.
+- Keep the existing candidate filters, including verdict before deduplication. Select the
+  highest attempt per logical UUID and the latest write period within that attempt. Filter
+  review state only on the winning version. Count all matches across Jobs, sort globally
+  with missing times last and UUID ascending for ties, then apply limit and offset.
+  Bound each read independently of the size of the logical result set.
+- When both attempt and physical write time tie, compare review instants using the
+  domain timestamp parser. A known time wins over an absent one. Equal or missing
+  times prefer a terminal status (confirmed or falsePositive), then the greatest
+  physical span key. Flat rows without keys use status and serialized body as
+  deterministic tie-breakers. Apply this rule to the list, detail, feedback conflict
+  check and read-back of a specific feedback version. An older attempt or write never wins by review time.
+- Each HTTP request reads current data. A review committed between requests may change
+  the total or move a record to another page. Offset traversal guarantees exact coverage
+  for fixed inputs. No snapshot identifier or cross-request state is introduced.
+- Preserve exact owner matching, canonical experiment token OR, the missing-model rule,
+  frozen category resolution and case-insensitive keyword search. Take promoted fields
+  and the frozen definition from the same winning row. Verify its identity before reading
+  its Space and allowlisted definition (schema 3, lightweight-v1, matching UUID and version).
+  Invalid definitions remain absent. Lists exclude raw bodies, Trace, Prompt and private policy.
+- A trusted Django caller checks Job, Space, Agent and user authorization. It may use a
+  verified record snapshot after a non-Quick Task expires, marked as record_snapshot.
+  Expired Quick receipts, cross-scope data, missing snapshots and denied access stay closed.
+- Details still read execution, metrics, trace snapshot, feedback and metadata. Derive verdict
+  and summary from the body on detail reads and promote them when writing. Do not restore
+  removed score, threshold, raw, passed, confidence or top-level evidence fields. Until old
+  records expire, adapt bodies missing both execution and metrics from legacy results,
+  preserving reasons and evidence. All failed results yield legacy_execution_failed.
+- Feedback still appends a new body with optional remark and review status pending,
+  confirmed, falsePositive, skipped or cannotJudge. It does not change verdict.
+
+### Unchanged
+
+No public request or response shape, persistence policy, TaskStats scoring, retention,
+identity or authorization boundary changes. The upstream proxy still owns end-user access.
+
+### Impact and risks
+
+Full counts may require more server work. Queries needing application-side predicates
+can hold a server-side cursor while reading winners in batches. Tied revisions
+or legacy timestamps can require a second read. In that case both results and
+total come from the second statement. The application may retain up to offset
+plus limit candidates and a fetch batch. A flat-column adapter
+can read separate batches, so a review of a later UUID can appear in that request.
+Readers must not treat a failed read as an empty page.
+Rolling back needs no migration. It restores the incomplete results on large queries
+and the ambiguity between physical writes at the same instant.
+
+### Alternatives
+
+Raising the physical limit only moves the failure threshold. Requiring a new cursor or
+materialized snapshot would change the API and need an independent retention policy.
+
+### Validation
+
+Traverse 60,000 records with 40,000 appended reviews. Check totals, every page, mixed Jobs,
+ties, missing times, attempt precedence, changed review state, legacy fields and scope.
+Verify both SQL-backed reads and Django authorization. Document concurrent review visibility.
+
+### Implementation notes
+
+Proposed for review with the pagination patch. No change to stored records is required.

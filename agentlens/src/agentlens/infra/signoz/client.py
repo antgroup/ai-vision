@@ -110,6 +110,19 @@ class InMemorySignozClient:
                 ),
                 reverse=True,
             )
+        elif "ORDER BY HEX(attributes.uuid)" in order_sql:
+            # Apply the same UUID boundary and revision order as the record list.
+            cursor = re.search(r"HEX\(attributes\.uuid\) > '([A-F0-9]+)'", order_sql)
+            if cursor:
+                after = bytes.fromhex(cursor[1]).decode()
+                result = [row for row in result if row["attributes.uuid"] > after]
+            result.sort(
+                key=lambda row: (
+                    row["attributes.uuid"],
+                    -int(row.get("attributes.attempt") or 0),
+                    -source_period_nanos(row.get("period") or 0),
+                )
+            )
         elif "ORDER BY attributes.attempt DESC, period DESC" in order_sql:
             result.sort(
                 key=lambda row: (
@@ -132,7 +145,11 @@ class InMemorySignozClient:
             )
         limit_match = re.search(r"\bLIMIT\s+(\d+)", sql, flags=re.IGNORECASE)
         if limit_match:
-            result = result[: int(limit_match.group(1))]
+            if "AS version_count" in order_sql:
+                result = [dict(row, version_count=len(result)) for row in result]
+            offset_match = re.search(r"\bOFFSET\s+(\d+)", sql, flags=re.IGNORECASE)
+            offset = int(offset_match[1]) if offset_match else 0
+            result = result[offset : offset + int(limit_match[1])]
         return result
 
     def seed(self, table: str, records: list[dict]) -> None:
