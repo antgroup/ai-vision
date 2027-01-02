@@ -22,6 +22,7 @@ import {
 import { declaredMemorySemantics } from "@/labs/memory/memoryDisplay"
 import { McpConfigImportDialog } from "./McpConfigImportDialog"
 import { McpIntroBanner } from "./McpIntroBanner"
+import { McpFailureBreakdown } from "./McpFailureBreakdown"
 import { McpOverview } from "./McpOverview"
 import { McpServerCard } from "./McpServerCard"
 import { McpServerDrawer } from "./McpServerDrawer"
@@ -295,6 +296,14 @@ export function McpPage() {
             ) : null}
           </LabsCatalogueOverview>
         ) : null}
+        {canQueryStats && data && (
+          <McpFailureBreakdown
+            overview={data.overview}
+            servers={observedServers}
+            truncated={!!data.scan?.truncated}
+            onOpen={openServer}
+          />
+        )}
         <McpCatalogue
           key={JSON.stringify(params)}
           counts={
