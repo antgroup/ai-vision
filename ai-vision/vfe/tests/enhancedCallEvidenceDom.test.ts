@@ -9,6 +9,7 @@ import { act, createElement, type ComponentType } from "react"
 import { createRoot } from "react-dom/client"
 import { JSDOM } from "jsdom"
 import ts from "typescript"
+import { buildTraceProcess } from "../src/components/traces-otel/traceProcess.ts"
 
 const require = createRequire(import.meta.url)
 const sourceRoot = fileURLToPath(new URL("../src/", import.meta.url))
@@ -1238,6 +1239,67 @@ test("ordinary tool results use the reported Pilot outcome without inferring suc
         )
       }
       assert.deepEqual(span, before)
+    }
+  } finally {
+    await ui.close()
+  }
+})
+
+test("Codex single-command outcomes agree in the process and rendered tool card", async () => {
+  const ui = await fixture()
+  try {
+    // Normalization fills an absent Pilot outcome but preserves an existing one.
+    for (const [pilot, exit, command, expected] of [
+      ["ok", 0, undefined, "ok"],
+      ["unknown", 0, "ok", "ok"],
+      ["", 0, "ok", "ok"],
+      ["error", 1, "error", "error"],
+      ["ok", 1, "error", "error"],
+      ["unknown", 1, "error", "error"],
+      ["", 1, "error", "error"],
+      // A historical exit attribute alone does not confirm completion.
+      ["unknown", 0, undefined, "unknown"],
+      ["", 0, undefined, "unknown"],
+    ] as const) {
+      const span = {
+        trace_id: "trace",
+        span_id: "exec",
+        name: "execute_tool exec",
+        status: { code: "UNSET", message: "" },
+        attributes: {
+          "gen_ai.operation.name": "execute_tool",
+          "gen_ai.tool.name": "exec",
+          "gen_ai.tool.call.result": JSON.stringify([
+            {
+              type: "text",
+              content: "Script completed\nWall time 0.1 seconds\nOutput:\n",
+            },
+            {
+              type: "text",
+              content: JSON.stringify({
+                command: "python3 check.py",
+                stdout: JSON.stringify({ exit_code: 1 - exit }),
+                exit_code: exit,
+              }),
+            },
+          ]),
+          "pilot.tool.outcome": pilot,
+          "code.tool.exit_code": String(exit),
+          "aivision.codex.command_outcome": command,
+        },
+      }
+      await ui.render(span)
+      const card = enhancement(ui.doc).querySelector(
+        "[data-content-result-outcome]"
+      )
+      assert.deepEqual(
+        {
+          process: buildTraceProcess([span]).entries[0].outcome,
+          card: card?.getAttribute("data-content-result-outcome"),
+        },
+        { process: expected, card: expected },
+        JSON.stringify({ pilot, exit, command })
+      )
     }
   } finally {
     await ui.close()

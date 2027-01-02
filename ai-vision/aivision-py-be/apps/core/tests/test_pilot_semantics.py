@@ -23,7 +23,9 @@ from apps.core.services.pilot_evidence import (
 )
 from apps.core.trace_query.semantics.pilot import PilotTool, pilot_tool_fields
 from apps.core.trace_query.semantics.observations import project_observation
+from apps.core.trace_query.semantics.tool_outcome import tool_span_outcome
 from apps.core.trace_query.semantics.usage import aggregate_usage, normalize_usage
+from apps.core.trace_query.signoz.provider import _preview_evidence
 from apps.core.views.labs_mcp import (
     _mcp_call,
     _mcp_span_info,
@@ -74,6 +76,24 @@ def text_blocks(*parts):
     return json.dumps([{"type": "text", "content": part} for part in parts])
 
 
+def codex_command(code, *, output="stdout", setup=""):
+    command = "python3 check.py"
+    fields = f'command:"{command}",{output}:r.output,exit_code:r.exit_code'
+    if output == "output":
+        fields = f'exit_code:r.exit_code,command:"{command}",output:r.output'
+    script = (
+        f'{setup}const r = await tools.exec_command({{cmd:"{command}",workdir:"/work"}});\n'
+        f"text(JSON.stringify({{{fields}}}));"
+    )
+    # The command prints a misleading exit code of its own.
+    result = {"command": command, output: json.dumps({"exit_code": int(not code)}), "exit_code": code}
+    return tool(
+        "exec",
+        text_blocks("Script completed\nWall time 0.1 seconds\nOutput:\n", json.dumps(result)),
+        **{"gen_ai.agent.name": "codex", "gen_ai.tool.call.arguments": script},
+    )
+
+
 def result_blocks(message):
     return text_blocks("Wall time: 0.12 seconds\nOutput:", message)
 
@@ -110,6 +130,7 @@ class PilotDeliveryTests(TestCase):
         call_id=None,
         end_ns=1_250_000_000,
         tool_name="mcp__notes__lookup",
+        attributes_override=None,
     ):
         call_id = call_id or self.call_id
         request = ExportTraceServiceRequest()
@@ -132,6 +153,7 @@ class PilotDeliveryTests(TestCase):
                 },
             ),
             "gen_ai.operation.name": "execute_tool",
+            **(attributes_override or {}),
         }.items():
             attribute = span.attributes.add(key=key).value
             if type(value) is int:
@@ -165,6 +187,31 @@ class PilotDeliveryTests(TestCase):
             "start_time_unix_nano": span.start_time_unix_nano,
             "end_time_unix_nano": span.end_time_unix_nano,
         }
+
+    def test_codex_command_survives_a_later_http_success_for_the_same_call(self):
+        record = codex_command(1, setup='const w = await tools.exec_command({cmd:"setup"});')
+        for status, expected in (
+            ("success", "error"),
+            ("blocked", "blocked"),
+            ("cancelled", "cancelled"),
+        ):
+            with self.subTest(status=status):
+                self.http_tool_result(status, call_id=status, tool_name="exec")
+                # HTTP arrives first, with a timestamp 1 ms later than the span.
+                span = self.normalize_pilot_tool(
+                    call_id=status, end_ns=1_249_000_000, attributes_override=record
+                )
+                self.assertEqual(span["attributes"]["pilot.tool.outcome"], expected)
+                self.assertEqual(tool_span_outcome(span), expected)
+                self.assertNotIn("code.tool.exit_code", span["attributes"])
+
+    def test_http_success_cannot_validate_a_printed_exit(self):
+        self.http_tool_result("success", tool_name="exec")
+        record = codex_command(1, output="output")
+        del record["gen_ai.tool.call.arguments"]
+        span = self.normalize_pilot_tool(attributes_override=record)
+        self.assertNotIn("pilot.tool.outcome", span["attributes"])
+        self.assertEqual(tool_span_outcome(span), "unknown")
 
     def unresolved_span(self, span):
         attributes = {
@@ -990,6 +1037,165 @@ class PilotSemanticsTests(SimpleTestCase):
             self.assertEqual(fields["gen_ai.usage.output_tokens"], 4)
             self.assertEqual(fields["gen_ai.usage.cache_read.input_tokens"], expected_cache)
             self.assertEqual(fields["cached_token_count"], expected_cache)
+
+    def test_codex_projected_exit_belongs_to_the_command_that_produced_it(self):
+        setup = 'const w = await tools.exec_command({cmd:"setup"});\n'
+        for output in ("stdout", "output"):
+            for prefix, code, outcome, exit_code in (
+                (setup, 1, "error", None),
+                (setup, 0, None, None),
+                ("", 1, "error", "1"),
+                ("", 0, "ok", "0"),
+            ):
+                with self.subTest(output=output, prefix=prefix, code=code):
+                    record = codex_command(code, output=output, setup=prefix)
+                    fields = self.normalize([record], product="Codex")[0]["attributes"]
+                    self.assertEqual(fields.get("pilot.tool.outcome"), outcome)
+                    self.assertEqual(fields.get("code.tool.exit_code"), exit_code)
+
+    def test_codex_single_command_preserves_the_reported_outcome(self):
+        for reported in (None, "ok", "unknown", ""):
+            for code, expected in ((0, "ok"), (1, "error")):
+                with self.subTest(reported=reported, code=code):
+                    record = codex_command(code)
+                    if reported is not None:
+                        record["pilot.tool.outcome"] = reported
+                    span = self.normalize([record], product="Codex")[0]
+                    fields = span["attributes"]
+                    self.assertEqual(
+                        fields["pilot.tool.outcome"], record.get("pilot.tool.outcome", expected)
+                    )
+                    self.assertEqual(fields["code.tool.exit_code"], str(code))
+                    self.assertEqual(tool_span_outcome(span), expected)
+                    decision = fields.get("aivision.codex.command_outcome")
+                    if code == 1 or reported in ("unknown", ""):
+                        self.assertEqual(decision, expected)
+                    else:
+                        self.assertIsNone(decision)
+
+    def test_codex_inner_failure_preserves_the_reported_outcome(self):
+        record = codex_command(1, setup='const w = await tools.exec_command({cmd:"setup"});')
+        record["pilot.tool.outcome"] = "ok"
+        span = self.normalize([record], product="Codex")[0]
+        fields = span["attributes"]
+        self.assertEqual(span["status"]["code"], 0)
+        for key in ("pilot.tool.outcome", "gen_ai.tool.call.arguments", "gen_ai.tool.call.result"):
+            self.assertEqual(fields[key], record[key])
+        self.assertEqual(tool_span_outcome(span), "error")
+        preview = _preview_evidence(span)["attributes"]
+        self.assertEqual(preview["aivision.codex.command_outcome"], "error")
+        self.assertEqual(preview["pilot.tool.outcome"], "ok")
+        self.assertNotIn("gen_ai.tool.call.arguments", preview)
+        self.assertNotIn("gen_ai.tool.call.result", preview)
+        self.assertNotIn("code.tool.exit_code", fields)
+        event = {
+            **record,
+            "event.name": "tool.result",
+            "event.id": "command",
+            "time_unix_nano": "1000000000",
+            "tool.result.status": "success",
+        }
+        derived = _tool_call_attributes([event])["command"]
+        self.assertEqual(derived["pilot.tool.outcome"], "error")
+        self.assertNotIn("code.tool.exit_code", derived)
+
+    def test_codex_failure_does_not_reuse_or_expose_reported_error_text(self):
+        key = "gen_ai.tool.call.error"
+        for reported in ("", "private error text"):
+            with self.subTest(reported=reported):
+                record = codex_command(1, setup='const w = await tools.exec_command({cmd:"setup"});')
+                record.update({"pilot.tool.outcome": "ok", key: reported, "error.type": "original"})
+                span = self.normalize([record], product="Codex")[0]
+                for field in ("pilot.tool.outcome", key, "error.type"):
+                    self.assertEqual(span["attributes"][field], record[field])
+                self.assertEqual(tool_span_outcome(span), "error")
+                preview = _preview_evidence(span)["attributes"]
+                self.assertEqual(preview["aivision.codex.command_outcome"], "error")
+                self.assertNotIn(key, preview)
+
+    def test_codex_unverified_projection_cannot_inherit_success_or_a_printed_failure(self):
+        for output in ("stdout", "output"):
+            record = codex_command(1, output=output)
+            del record["gen_ai.tool.call.arguments"]
+            for extra in ({"tool.result.status": "success"}, {"pilot.tool.outcome": "ok"}):
+                with self.subTest(output=output, extra=extra):
+                    span = self.normalize([{**record, **extra}], product="Codex")[0]
+                    fields = span["attributes"]
+                    self.assertEqual(fields.get("pilot.tool.outcome"), extra.get("pilot.tool.outcome"))
+                    self.assertEqual(fields["aivision.codex.command_outcome"], "unknown")
+                    self.assertEqual(tool_span_outcome(span), "unknown")
+                    self.assertNotIn("code.tool.exit_code", fields)
+            span = self.normalize([{**record, "tool.result.status": "failed"}], product="Codex")[0]
+            self.assertEqual(tool_span_outcome(span), "error")
+
+    def test_codex_command_evidence_is_derived_only_at_ingestion(self):
+        key = "aivision.codex.command_outcome"
+        record = codex_command(0)
+        record[key] = "error"
+        ordinary = tool("exec", "plain text", **{key: "error"})
+        verified, unrelated = self.normalize([record, ordinary], product="Codex")
+        self.assertEqual(tool_span_outcome(verified), "ok")
+        self.assertNotIn(key, unrelated["attributes"])
+        self.assertEqual(tool_span_outcome(unrelated), "unknown")
+        event = {
+            **ordinary,
+            "event.name": "tool.result",
+            "event.id": "unverified",
+            "time_unix_nano": "1000000000",
+        }
+        self.assertEqual(_tool_call_attributes([event])["unverified"], {})
+
+    def test_codex_full_metadata_keeps_legacy_failure_detection_without_arguments(self):
+        result = {"chunk_id": "x", "wall_time_seconds": 0.1, "exit_code": 1, "output": ""}
+        blocks = text_blocks("Script completed\nWall time 0.1 seconds\nOutput:\n", json.dumps(result))
+        record = tool("exec", blocks, **{"gen_ai.agent.name": "codex"})
+        fields = self.normalize([record], product="Codex")[0]["attributes"]
+        self.assertEqual(fields["pilot.tool.outcome"], "error")
+        self.assertNotIn("aivision.codex.command_outcome", fields)
+
+    def test_codex_printed_fields_require_a_matching_command_and_binding(self):
+        key = "gen_ai.tool.call.arguments"
+        record = codex_command(1, output="output", setup='const w = await tools.exec_command({cmd:"setup"});')
+        source = record[key]
+        literal = json.loads(record["gen_ai.tool.call.result"])[1]["content"]
+        for script in (
+            "",
+            f"text({json.dumps(literal)});",
+            source.replace('cmd:"python3 check.py"', 'cmd:"another-command"'),
+            source.replace("output:r.output", "stdout:r.output"),
+            source.replace("r.exit_code", "w.exit_code"),
+            source.replace("r.exit_code", "1"),
+            source.replace("r.output", "r.output,output:r.output"),
+        ):
+            with self.subTest(script=script):
+                attributes = {**record, key: script}
+                if not script:
+                    del attributes[key]
+                fields = self.normalize([attributes], product="Codex")[0]["attributes"]
+                self.assertNotIn("pilot.tool.outcome", fields)
+                self.assertNotIn("code.tool.exit_code", fields)
+                self.assertNotIn("error.type", fields)
+                self.assertEqual(tool_span_outcome({"attributes": fields}), "unknown")
+
+    def test_codex_command_does_not_override_other_tool_evidence(self):
+        for extra, expected in (
+            ({"tool.result.status": "blocked"}, "blocked"),
+            ({"pilot.tool.outcome": "cancelled"}, "cancelled"),
+            ({"pilot.tool.outcome": "blocked", "error.type": "tool.blocked"}, "blocked"),
+            ({"mcp.server_id": "docs"}, None),
+            ({"gen_ai.span.kind": "MCP"}, None),
+            ({"gen_ai.agent.name": "another-agent"}, None),
+        ):
+            with self.subTest(extra=extra):
+                record = {**codex_command(1), **extra}
+                fields = self.normalize([record], product="Codex")[0]["attributes"]
+                self.assertEqual(fields.get("pilot.tool.outcome"), expected)
+                self.assertNotIn("code.tool.exit_code", fields)
+                self.assertNotIn("aivision.codex.command_outcome", fields)
+        record = {**codex_command(0), "code.tool.exit_code": "7"}
+        fields = self.normalize([record], product="Codex")[0]["attributes"]
+        self.assertEqual(fields["code.tool.exit_code"], "7")
+        self.assertEqual(fields["pilot.tool.outcome"], "error")
 
     def test_failed_codex_script_survives_a_successful_retry(self):
         # A successful retry can print the same error as the failed script.

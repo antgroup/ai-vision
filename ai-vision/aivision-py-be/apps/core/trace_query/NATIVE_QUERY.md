@@ -220,6 +220,25 @@ selected trace/span provenance and completion state. The versioned JSON export
 retains nanosecond timestamps as strings and records query scope and
 completeness; it is a native-span representation, not an OTLP wire payload.
 
+## Codex command outcomes
+
+During Pilot ingestion, a completed Codex `exec` script can report one result
+with exactly `command`, `stdout` (or `output`) and `exit_code`. Both result
+fields must come directly from the last literal `tools.exec_command` binding
+and the command must match. A nonzero exit proves failure. Only a single
+command can establish success or supply a span-level `code.tool.exit_code`.
+
+For this form, AI Vision derives `aivision.codex.command_outcome` when the
+display needs `error` or `unknown`. It also records `ok` for a verified single
+command with exit code zero when the original `pilot.tool.outcome` is empty
+or `unknown`. A verified failure takes precedence over
+Pilot OK and later HTTP success. A missing or inconsistent binding stays
+unknown without independent failure evidence. Blocked and cancelled calls
+keep their existing precedence. The original Pilot attributes and OTel status
+are preserved. Compact previews carry only `error` or `unknown` for this check,
+without command text, output or error messages. Other result formats and
+historical spans without this field keep their existing interpretation.
+
 ## Oversized Traces and Spans
 
 Ordinary native lists in `auto` mode can show a partial summary when a single

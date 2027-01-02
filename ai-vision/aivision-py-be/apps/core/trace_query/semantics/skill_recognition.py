@@ -10,6 +10,7 @@ import json
 import re
 from typing import Literal
 
+from .codex_exec import STATIC_EXEC_CALL as _STATIC_EXEC_CALL
 from .tool_outcome import codex_shell_text, tool_span_outcome
 
 HERMES_RELAY_SKILL_VIEW = "hermes_relay_skill_view"
@@ -454,17 +455,6 @@ _HEAD_TAIL_OPTIONS = frozenset({"-n", "-c", "--lines", "--bytes"})
 _SEARCH_OPTIONS = frozenset({"-A", "-B", "-C", "-m", "-g", "--glob", "--include", "--exclude", "--exclude-dir"})
 _ATTACHED_COUNT = re.compile(r"-(?:n|c)?([+-]?[0-9]+)|--(?:lines|bytes)=([0-9]+)")
 _ZERO_COUNT = re.compile(r"[+-]?0+")
-_STATIC_EXEC_STRING = r'"(?:[^"\\\r\n]|\\.)*"'
-_STATIC_EXEC_COMMAND_KEY = r'(?:cmd|command|"cmd"|"command")'
-_STATIC_EXEC_OTHER_FIELD = (
-    rf'(?!{_STATIC_EXEC_COMMAND_KEY}\s*:)(?:[A-Za-z_$][A-Za-z0-9_$]*|"[A-Za-z_$][A-Za-z0-9_$]*")'
-    rf'\s*:\s*(?:{_STATIC_EXEC_STRING}|[0-9]+|true|false)'
-)
-_STATIC_EXEC_CALL = (
-    r'tools\.exec_command\s*\(\s*\{\s*'
-    rf'(?:{_STATIC_EXEC_OTHER_FIELD}\s*,\s*)*{_STATIC_EXEC_COMMAND_KEY}\s*:\s*(?P<command>{_STATIC_EXEC_STRING})'
-    rf'(?:\s*,\s*{_STATIC_EXEC_OTHER_FIELD})*\s*,?\s*\}}\s*\)'
-)
 _STATIC_EXEC = re.compile(
     rf'(?:(?:const|let)\s+([\w$]+)\s*=\s*)?(?:await\s+)?{_STATIC_EXEC_CALL}\s*;?\s*'
     r'(?:text\(\1\.output\)\s*;?)?'

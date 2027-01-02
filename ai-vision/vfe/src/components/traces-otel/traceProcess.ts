@@ -23,6 +23,7 @@ import {
   resolveReportedInputKind,
 } from "../traces/shared/traceUserInput.ts"
 import {
+  hasConfirmedToolCompletion,
   hasExplicitErrorMarker,
   normalizedStatusCode,
 } from "./spanStatus.ts"
@@ -318,12 +319,11 @@ function outcome(result: unknown, raw?: ObjectValue, span?: OTelSpan): Outcome {
     const attrs = span.attributes ?? {}
     const reported = resolveToolSpanOutcome(span, result)
     if (reported === "error") return "error"
-    // As in the call card, a generic OK span alone cannot prove completion.
     if (
       result !== undefined &&
       result !== null &&
       reported === "ok" &&
-      (attrs["pilot.tool.outcome"] === "ok" || resolveMcpSpanInfo(attrs))
+      (hasConfirmedToolCompletion(attrs) || resolveMcpSpanInfo(attrs))
     )
       return "ok"
   }

@@ -4,6 +4,8 @@ import json
 import math
 import re
 
+from .codex_exec import COMMAND_OUTCOME
+
 
 _CODEX_EXIT_HEADER = re.compile(
     r"\AChunk ID: [A-Za-z0-9_-]+\r?\n"
@@ -302,6 +304,10 @@ def tool_span_outcome(
         return "error"
     if explicit == "error":
         return "error"
+    # Only ingestion can distinguish a rejected projection from legacy metadata.
+    command = attributes.get(COMMAND_OUTCOME)
+    if attributes.get("gen_ai.tool.name") == "exec" and command in ("error", "unknown"):
+        return command
     output = attributes.get("gen_ai.tool.call.result")
     if output is None:
         output = attributes.get("langfuse.observation.output")

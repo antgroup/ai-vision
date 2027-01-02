@@ -28,6 +28,7 @@ import {
 import { TraceRootIO } from "./TraceRootIO"
 import { structuredTracePreview } from "../traces/shared/traceJson"
 import { spanIO, spanIOAttribute } from "./spanIO"
+import { hasConfirmedToolCompletion } from "./spanStatus"
 import {
   SpanContentEnhancement,
   SpanContentExcerpt,
@@ -520,11 +521,9 @@ export function SpanDetailPanel({
       skillInfo && !skillDetails.association
         ? resolveSkillReadEvidence(span).call
         : resolveToolSpanOutcome(span, displayedOutput)
-    // Pilot confirms completion even for plain-text results. A successful
-    // dispatch or an OK span alone can still describe a running tool.
     if (
       outcome === "error" ||
-      attrs["pilot.tool.outcome"] === "ok" ||
+      hasConfirmedToolCompletion(attrs) ||
       mcpInfo ||
       skillInfo
     ) {
