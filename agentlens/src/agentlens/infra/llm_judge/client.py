@@ -14,12 +14,14 @@ import json
 import math
 import re
 import time
+from contextlib import nullcontext
 from typing import Any
 
 import httpx
 
 from agentlens.domain.enums import ModelConnectionTestError
 from agentlens.domain.llm_options import llm_generation_options
+from agentlens.infra.llm_judge.admission import AdmissionUnavailable, current_admission
 from agentlens.infra.llm_judge.attempts import (
     AttemptAuditError,
     AttemptHooks,
@@ -465,22 +467,18 @@ class LLMJudge:
             0 if attribution else min(self.max_retries, 2) if attempts else self.max_retries
         )
         for attempt in range(retry_count + 1):
-            ticket = None
-            if attempts is not None:
-                try:
-                    ticket = attempts.claim()
-                    attempts.dispatch(ticket)
-                except AttemptRefused:
-                    raise
-                except Exception:
-                    raise AttemptAuditError("request permission persistence failed") from None
-            count += 1
             parsed = None
             stop_retry = False
             usage = TokenUsage()
             try:
-                resp = self._post(url, payload, headers)
-            except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                ticket, result = self._send_attempt(url, payload, headers, attempts)
+            except AdmissionUnavailable:
+                error = JudgeUnavailable("judge admission unavailable")
+                error.observations = observations
+                raise error from None
+            count += 1
+            if isinstance(result, (httpx.HTTPError, httpx.InvalidURL)):
+                exc = result
                 last_err = "request error: " + type(exc).__name__
                 failure_kind = "request_error"
                 status_code = None
@@ -498,6 +496,7 @@ class LLMJudge:
                     "request_error", failure_kind="request_error", error_code=error_code
                 )
             else:
+                resp = result
                 status_code = resp.status_code
                 try:
                     usage = TokenUsage.from_response(resp.json())
@@ -555,7 +554,12 @@ class LLMJudge:
             if stop_retry:
                 break
             if attempt < retry_count:
-                time.sleep(self.backoff_sec * (attempt + 1))
+                delay = self.backoff_sec * (attempt + 1)
+                admission = current_admission.get()
+                if admission is None:
+                    time.sleep(delay)
+                else:
+                    admission.abandoned.wait(delay)
         log_fields: dict[str, Any] = {
             "err": last_err,
             "model": self.model,
@@ -571,10 +575,45 @@ class LLMJudge:
         error.observations = observations
         raise error
 
+    def _send_attempt(
+        self, url: str, payload: dict, headers: dict, attempts: AttemptHooks | None
+    ) -> tuple[str | None, httpx.Response | httpx.HTTPError | httpx.InvalidURL]:
+        admission = current_admission.get()
+        slot = admission.gate.attempt(admission.abandoned) if admission else nullcontext()
+        with slot as permit:
+            ticket = None
+            if attempts is not None:
+                try:
+                    ticket = attempts.claim()
+                    if permit:
+                        permit.check_dispatch()
+                    attempts.dispatch(ticket)
+                except (AttemptRefused, AdmissionUnavailable):
+                    raise
+                except Exception:
+                    raise AttemptAuditError("request permission persistence failed") from None
+            if permit:
+                permit.check_dispatch()
+            try:
+                response = self._post(url, payload, headers)
+            except (httpx.HTTPError, httpx.InvalidURL) as exc:
+                # Transport failures still have a ticket and must be observed.
+                return ticket, exc
+            if permit:
+                permit.success = response.is_success
+            return ticket, response
+
     def _post(self, url: str, payload: dict, headers: dict) -> httpx.Response:
-        if self.response_limit_bytes is None:
+        admission = current_admission.get()
+        if self.response_limit_bytes is None and admission is None:
             return self._client.post(url, json=payload, headers=headers)
         with self._client.stream("POST", url, json=payload, headers=headers) as response:
+            if admission and response.status_code == 429:
+                # A slow or broken body must not keep other callers dispatching.
+                admission.gate.throttled(response.headers.get("Retry-After"))
+            if self.response_limit_bytes is None:
+                response.read()
+                return response
             chunks = bytearray()
             for chunk in response.iter_bytes():
                 if len(chunks) + len(chunk) > self.response_limit_bytes:
