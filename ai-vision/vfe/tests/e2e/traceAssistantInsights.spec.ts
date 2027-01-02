@@ -1,6 +1,6 @@
 import { expect, test, type Page } from "@playwright/test"
 import type { OTelSpan } from "../../src/components/traces-otel/types"
-import { mcpPage, prepare, trace } from "./traceLabs.fixtures"
+import { mcpPage, prepare, trace, uiText } from "./traceLabs.fixtures"
 
 function tool(ref: number, duration: number | null, code = "OK"): OTelSpan {
   const name = ref % 2 ? "github.search" : "cache.lookup"
@@ -18,8 +18,12 @@ function tool(ref: number, duration: number | null, code = "OK"): OTelSpan {
   }
 }
 
-async function openAssistant(page: Page, tools: OTelSpan[]) {
-  await prepare(page)
+async function openAssistant(
+  page: Page,
+  tools: OTelSpan[],
+  language = "en-US"
+) {
+  await prepare(page, language)
   const fixture = await mcpPage(page, {
     traceDetail: true,
     navigate: false,
@@ -159,4 +163,105 @@ test("the coverage question separates missing timings from unknown status on a n
   })
   expect(requests().some(({ path }) => path.endsWith("/ask"))).toBe(false)
   expect(fixture.unexpected).toEqual([])
+})
+
+for (const [language, width, theme] of [
+  ["zh-CN", 1440, "light"],
+  ["en-US", 1100, "light"],
+  ["ja-JP", 390, "dark"],
+] as const) {
+  test(
+    "consecutive failures in a local result " + language,
+    async ({ page }, info) => {
+      await page.setViewportSize({ width, height: 960 })
+      await page.emulateMedia({ colorScheme: theme })
+      const tools = ["lookup", "lookup", "lookup", "save", "lookup"].map(
+        (name, index) => ({
+          ...tool(index + 2, 40, index === 2 ? "OK" : "ERROR"),
+          name,
+          resource: { "service.name": "catalogue" },
+          attributes: { "gen_ai.span.kind": "TOOL", "gen_ai.tool.name": name },
+        })
+      )
+      const { detail, panel, requests } = await openAssistant(
+        page,
+        tools,
+        language
+      )
+      await panel.getByTestId("ask-insight-tool-errors").click()
+      const lookup = panel
+        .getByTestId("assistant-group-row")
+        .filter({ hasText: "lookup" })
+      await expect(lookup).toContainText("3/4")
+      const series = panel.getByTestId("assistant-failure-run")
+      await expect(series).toHaveCount(1)
+      await expect(lookup.getByTestId("assistant-failure-run")).toHaveCount(1)
+      const refs = series.getByRole("button")
+      await expect(refs).toHaveText(["[2]", "[3]", "[4]"])
+      await expect(
+        series.getByText(
+          uiText(language, "traceAssistant.insights.nextSuccess"),
+          { exact: false }
+        )
+      ).toBeVisible()
+      await expect(panel.getByTestId("trace-evidence")).toHaveText([
+        /\[2\]/,
+        /\[3\]/,
+        /\[6\]/,
+        /\[5\]/,
+      ])
+      await series.evaluate((el) => el.scrollIntoView({ block: "center" }))
+      await page.screenshot({
+        path: info.outputPath("consecutive-" + language + ".png"),
+        animations: "disabled",
+      })
+      // Root is [1]. Across locales open both failures and the following success.
+      const index = language === "zh-CN" ? 0 : language === "en-US" ? 1 : 2
+      await refs.nth(index).press("Enter")
+      await expect(detail).toHaveAttribute(
+        "data-guide-selected",
+        "tool-" + (index + 2)
+      )
+      await page.screenshot({
+        path: info.outputPath("source-" + language + ".png"),
+        animations: "disabled",
+      })
+      expect(
+        requests().every((r) =>
+          r.path.endsWith("/trace-assistant/project/traces")
+        )
+      ).toBeTruthy()
+    }
+  )
+}
+
+test("an intervening tool leaves totals intact without a consecutive range", async ({
+  page,
+}, info) => {
+  const tools = ["lookup", "save", "lookup"].map((name, i) => ({
+    ...tool(i + 2, 30, "ERROR"),
+    name,
+    resource: { "service.name": "catalogue" },
+    attributes: { "gen_ai.span.kind": "TOOL", "gen_ai.tool.name": name },
+  }))
+  const { panel, requests } = await openAssistant(page, tools)
+  await panel.getByTestId("ask-insight-tool-errors").click()
+  const lookup = panel
+    .getByTestId("assistant-group-row")
+    .filter({ hasText: "lookup" })
+  await expect(lookup).toContainText("2/2")
+  await expect(panel.getByTestId("assistant-failure-run")).toHaveCount(0)
+  await page.screenshot({
+    path: info.outputPath("interrupted.png"),
+    animations: "disabled",
+  })
+  const input = panel.locator("textarea")
+  await input.fill("Which tools failed consecutively?")
+  await input.press("Enter")
+  await expect(
+    panel.getByText(uiText("en-US", "traceAssistant.insights.noRuns"))
+  ).toBeVisible()
+  expect(
+    requests().every((r) => r.path.endsWith("/trace-assistant/project/traces"))
+  ).toBeTruthy()
 })

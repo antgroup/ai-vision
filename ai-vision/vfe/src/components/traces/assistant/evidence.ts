@@ -27,6 +27,7 @@ import { reportedTotal } from "../../traces-otel/usage.ts"
 import { getModelSpanPresentation } from "../shared/modelSpanPresentation.ts"
 import { resolveReportedInputKind } from "../shared/traceUserInput.ts"
 import { resolveMcpSpanInfo } from "../../../labs/mcp/mcpSpanInfo.ts"
+import { markToolSequences } from "./toolRuns.ts"
 
 /** Local drill-down keys plus measured fields only. Never copy IO or metadata. */
 export type EvidenceRow = {
@@ -41,6 +42,8 @@ export type EvidenceRow = {
   model: string | null
   startMs: number | null
   tool?: string
+  /** Position of the first unambiguous call within this sibling sequence. */
+  toolSequence?: number
   mcp?: string
   skill?: string | null
   failedSkillRead?: boolean
@@ -134,45 +137,56 @@ export function nativeTraces(
 }
 
 export function nativeSpans(spans: OTelSpan[], masked = false): EvidenceRow[] {
-  return chronological(spans, (span) => span.start_time_unix_nano).map(
-    ({ item: span, ns }) => {
-      const nanos = measurementNumber(span.duration_nano)
-      const attrs = span.attributes ?? {}
-      const usage = extractReportedSpanUsage(attrs)
-      // Use the same total for decision classification and reporting.
-      // Older spans may omit it. An explicit null stays unknown.
-      const { total = usage.totalTokens } = span.usage ?? {}
-      usage.totalTokens = measurementNumber(total)
-      const kind = resolveReportedInputKind(attrs) ?? "SPAN"
-      const decisionModel = resolveNativeDecisionModel(attrs, usage, kind)
-      const call = callEvidence(
-        span.status?.code ?? span.status_code,
-        attrs,
-        masked,
-        decisionModel ? "GENERATION" : kind
-      )
-      const { model } = getModelSpanPresentation({
-        attributes: attrs,
-        model: decisionModel,
-      })
-      return {
-        id: span.span_id,
-        name: span.name ?? "",
-        parentId: normalizeParentSpanId(span.parent_span_id),
-        ...call,
-        durationMs:
-          nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
-          (nanos === null ? null : nanos / 1_000_000),
-        tokens: usage.totalTokens,
-        model:
-          model ??
-          (!masked && call.callType === "model"
-            ? resolveNativeSdkModel(attrs)
-            : null),
-        startMs: ns === null ? null : Number(ns) / 1_000_000,
-      }
+  const ordered = chronological(spans, (span) => span.start_time_unix_nano)
+  const rows = ordered.map(({ item: span, ns }) => {
+    const nanos = measurementNumber(span.duration_nano)
+    const attrs = span.attributes ?? {}
+    const usage = extractReportedSpanUsage(attrs)
+    // Use the same total for decision classification and reporting.
+    // Older spans may omit it. An explicit null stays unknown.
+    const { total = usage.totalTokens } = span.usage ?? {}
+    usage.totalTokens = measurementNumber(total)
+    const kind = resolveReportedInputKind(attrs) ?? "SPAN"
+    const decisionModel = resolveNativeDecisionModel(attrs, usage, kind)
+    const call = callEvidence(
+      span.status?.code ?? span.status_code,
+      attrs,
+      masked,
+      decisionModel ? "GENERATION" : kind
+    )
+    const { model } = getModelSpanPresentation({
+      attributes: attrs,
+      model: decisionModel,
+    })
+    return {
+      id: span.span_id,
+      name: span.name ?? "",
+      parentId: normalizeParentSpanId(span.parent_span_id),
+      ...call,
+      durationMs:
+        nanoDurationMs(span.start_time_unix_nano, span.end_time_unix_nano) ??
+        (nanos === null ? null : nanos / 1_000_000),
+      tokens: usage.totalTokens,
+      model:
+        model ??
+        (!masked && call.callType === "model"
+          ? resolveNativeSdkModel(attrs)
+          : null),
+      startMs: ns === null ? null : Number(ns) / 1_000_000,
     }
-  )
+  })
+  if (!masked)
+    markToolSequences(rows, (index) => {
+      const { item, ns } = ordered[index]
+      return {
+        start: ns,
+        end: item.end_time_unix_nano,
+        durationNs: item.duration_nano,
+        service:
+          item.resource?.["service.name"] ?? item.attributes?.["service.name"],
+      }
+    })
+  return rows
 }
 
 function latencyMs(value: number | null) {
@@ -222,6 +236,10 @@ export function observationAttributes(
     if (
       key === "openinference.span.kind" ||
       key === "aivision.normalization.sources" ||
+      key === "mcp.server_id" ||
+      key === "mcp.server.name" ||
+      key === "mcp.tool_name" ||
+      key === "gen_ai.mcp.server.name" ||
       /^(?:agentic\.|gen_ai\.(?:tool\.|skill\.|operation\.name|span\.kind)|code\.tool\.exit_code)/.test(
         key
       )
@@ -238,7 +256,8 @@ export function langfuseSpans(
   items: LangfuseObservation[],
   masked = false
 ): EvidenceRow[] {
-  return chronological(items, (item) => item.startTime).map(({ item, ns }) => ({
+  const ordered = chronological(items, (item) => item.startTime)
+  const rows = ordered.map(({ item, ns }) => ({
     id: item.id,
     name: item.name ?? "",
     parentId: item.parentObservationId,
@@ -255,4 +274,14 @@ export function langfuseSpans(
     model: getModelSpanPresentation(item).model,
     startMs: ns === null ? null : Number(ns) / 1_000_000,
   }))
+  if (!masked)
+    markToolSequences(rows, (index) => {
+      const { item, ns } = ordered[index]
+      return {
+        start: ns,
+        end: item.endTime,
+        service: langfuseContentAttributes(item)["service.name"],
+      }
+    })
+  return rows
 }

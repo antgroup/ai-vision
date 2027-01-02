@@ -866,3 +866,82 @@ test("session card evidence respects canonical unknown and uses legacy totals on
     [0, null, 32]
   )
 })
+
+test("Langfuse observations preserve explicit MCP server identity and never link different servers", async () => {
+  const { toolFailureRuns } = await import(
+    "../src/components/traces/assistant/toolRuns.ts"
+  )
+  const makeObs = (
+    id: string,
+    parentId: string | null,
+    offsetMs: number,
+    serverKey: string,
+    serverId: string | null,
+    level: "ERROR" | "DEFAULT",
+    statusCode: "ERROR" | "OK"
+  ) => ({
+    id,
+    name: serverId ? "lookup" : "root",
+    type: serverId ? "TOOL" : "SPAN",
+    parentObservationId: parentId,
+    startTime: new Date(Date.UTC(2026, 9, 16) + offsetMs).toISOString(),
+    endTime: new Date(Date.UTC(2026, 9, 16) + offsetMs + 10).toISOString(),
+    level,
+    statusCode,
+    metadata: serverId
+      ? {
+          attributes: {
+            "service.name": "svc",
+            "agentic.tool.type": "mcp",
+            "gen_ai.tool.name": "lookup",
+            [serverKey]: serverId,
+          },
+        }
+      : {},
+  })
+
+  for (const serverKey of [
+    "mcp.server_id",
+    "mcp.server.name",
+    "gen_ai.mcp.server.name",
+  ]) {
+    // Case 1: books.lookup fails, maps.lookup fails, maps.lookup succeeds -> NO run.
+    const cross = langfuseSpans([
+      makeObs("root", null, 0, serverKey, null, "DEFAULT", "OK"),
+      makeObs("c1", "root", 10, serverKey, "books", "ERROR", "ERROR"),
+      makeObs("c2", "root", 30, serverKey, "maps", "ERROR", "ERROR"),
+      makeObs("c3", "root", 50, serverKey, "maps", "DEFAULT", "OK"),
+    ] as never)
+    assert.equal(toolFailureRuns(cross).size, 0)
+
+    // Case 2: books.lookup fails twice, then maps.lookup succeeds -> keep [2, 3], no nextSuccess.
+    const splitSuccess = langfuseSpans([
+      makeObs("root", null, 0, serverKey, null, "DEFAULT", "OK"),
+      makeObs("c1", "root", 10, serverKey, "books", "ERROR", "ERROR"),
+      makeObs("c2", "root", 30, serverKey, "books", "ERROR", "ERROR"),
+      makeObs("c3", "root", 50, serverKey, "maps", "DEFAULT", "OK"),
+    ] as never)
+    assert.deepEqual(
+      splitSuccess.slice(1).map((r) => [r.mcp, r.tool]),
+      [
+        ["books", "books.lookup"],
+        ["books", "books.lookup"],
+        ["maps", "maps.lookup"],
+      ]
+    )
+    assert.deepEqual(toolFailureRuns(splitSuccess).get("books.lookup"), [
+      { failures: [2, 3] },
+    ])
+
+    // Same-server control: books.lookup fails twice then succeeds -> [2, 3] with nextSuccess 4.
+    const sameServer = langfuseSpans([
+      makeObs("root", null, 0, serverKey, null, "DEFAULT", "OK"),
+      makeObs("c1", "root", 10, serverKey, "books", "ERROR", "ERROR"),
+      makeObs("c2", "root", 30, serverKey, "books", "ERROR", "ERROR"),
+      makeObs("c3", "root", 50, serverKey, "books", "DEFAULT", "OK"),
+    ] as never)
+    assert.deepEqual(toolFailureRuns(sameServer).get("books.lookup"), [
+      { failures: [2, 3], nextSuccess: 4 },
+    ])
+  }
+})
