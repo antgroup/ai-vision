@@ -163,17 +163,30 @@ export function SkillCard({
       <dl className="mt-auto grid grid-cols-4 gap-2 border-t border-[var(--color-border)] pt-3">
         <Metric
           label={t("labs.skill.provenance.records")}
-          value={statsKnown ? (stat?.calls ?? 0).toLocaleString() : "—"}
+          value={
+            stat
+              ? (stat.calls?.toLocaleString() ?? "—")
+              : statsKnown
+                ? "0"
+                : "—"
+          }
         />
         <Metric
           label={t("labs.skill.provenance.errors")}
-          value={statsKnown ? (stat?.errors ?? 0).toLocaleString() : "—"}
+          value={
+            stat
+              ? (stat.errors?.toLocaleString() ?? "—")
+              : statsKnown
+                ? "0"
+                : "—"
+          }
           className={
             !hasCalls
               ? undefined
               : (stat?.errors ?? 0) > 0
                 ? TONE_TEXT_CLASS.error
-                : stat?.errorRate === null || stat?.errorRate === undefined
+                : typeof stat?.errors !== "number" ||
+                    typeof stat?.errorRate !== "number"
                   ? undefined
                   : TONE_TEXT_CLASS.success
           }
