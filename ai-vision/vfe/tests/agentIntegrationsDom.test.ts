@@ -81,6 +81,7 @@ function renderPage(
       }),
     },
     "react-router-dom": {
+      useLocation: () => ({ pathname: "/access", state: null }),
       useNavigate: () => () => {},
       useSearchParams: () => [new URLSearchParams({ tab }), () => {}],
     },
