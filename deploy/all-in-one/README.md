@@ -214,6 +214,111 @@ python3 deploy/all-in-one/upgrade_smoke.py --source-dir "$source_dir" \
 
 ### Docker application checks on Linux amd64
 
+#### Cross-version check from v0.8.0 to a local v0.8.1 candidate
+
+Docker 29.10.1 ran the verified v0.8.0 image with pylibseekdb 1.4.0.post2.
+The target was a local derivative of the checksum-verified v0.8.1
+Linux amd64 archive. The harness replaced the embedded database package
+with the exact 1.4.1.post3 wheel pinned in `CANDIDATE_WHEELS`. It invoked
+the installer's upgrade and recovery functions with their normal v0.8.1
+target and ran the `PersonalData` checks from `upgrade_smoke.py`. This
+exercises the application and storage migration. Qualifying a release
+bundle still requires the offline drill above.
+
+The application checks used a fresh login to verify the account, personal
+Space, Agent configuration, pricing rule and diagnosis. They also checked
+the stored settings without recording their contents or checksum.
+
+```text
+Elapsed   Verified event
+147.16s   Read the original success and failure from the source
+285.87s   Rejected a truncated exchange and restored the original container
+291.67s   Read both Traces and saved a new pricing rule on the source
+516.08s   Read both Traces and pricing rules on the target, retained the stopped source
+520.57s   Ingested and read a third Trace using the original SpaceKey
+611.92s   After SIGKILL (exit 137), read all three on the recreated target
+616.95s   Ingested and read a fourth Trace using the same key
+620.90s   Cleaned up the disposable deployment
+
+Synthetic Trace ID                 Operation         Status
+0171d94ea44f1602149ab165b8eecccd   prepare_context   OK
+72fb06d02d466354fe4de68bab2b51fa   prepare_context   ERROR
+479a79bd3c156f8d20ea5b19b8dee118   prepare_context   OK
+613fa6930050461639abed45c40881af   prepare_context   OK
+
+Verified aivision: 58 tables, 532 rows.
+Verified signoz: 21 tables, 447 rows.
+Verified agentlens: 15 tables, 15 rows.
+```
+
+<details>
+<summary>Matching export and import counts for all 94 tables before application startup</summary>
+
+```text
+aivision
+aivision_agent 3                                 aivision_agent_dashboard_panel 0
+aivision_agent_installation 0                    aivision_agent_type_config 35
+aivision_api_key 0                               aivision_auth_audit_log 4
+aivision_auth_refresh_token 4                    aivision_auth_session 4
+aivision_datasource 105                          aivision_deleted_pilot_trace 0
+aivision_diagnosis_quick_run_request 1           aivision_diagnosis_run_trace 1
+aivision_labs_mcp_server_config 0                aivision_labs_skill_config 0
+aivision_model_exchange_rate_snapshot 0          aivision_model_exchange_rate_state 0
+aivision_model_pricing_catalog_snapshot 1        aivision_model_pricing_catalog_state 1
+aivision_model_pricing_rule 2                    aivision_native_trace_writer 0
+aivision_observation_endpoint_config 0           aivision_observation_subject_binding 2
+aivision_observation_upstream_key_cleanup 0      aivision_pilot_forward_receipt 0
+aivision_pilot_http_receipt 0                    aivision_pilot_tool_evidence 0
+aivision_pilot_upgrade_receipt 0                 aivision_platform_config 2
+aivision_powercontext_connection 0               aivision_sandbox_installation_session 0
+aivision_session 0                               aivision_space 2
+aivision_space_archive_attempt 0                 aivision_space_datasource_binding 0
+aivision_space_invitation 0                      aivision_space_key 1
+aivision_space_member 2                          aivision_space_observation_credential 0
+aivision_space_observation_project 0             aivision_space_operation_log 2
+aivision_telemetry_import_job 0                  aivision_telemetry_import_stage 0
+aivision_telemetry_import_trace 0                aivision_trace_assistant_run 0
+aivision_trace_assistant_trace 0                 aivision_trace_delete_quota 0
+aivision_trace_deletion_command 0                aivision_user 2
+auth_group 0                                     auth_group_permissions 0
+auth_permission 216                              auth_user 0
+auth_user_groups 0                               auth_user_user_permissions 0
+django_admin_log 0                               django_content_type 54
+django_migrations 88                             django_session 0
+
+signoz
+signoz_call_statistics 101                       signoz_logs 0
+signoz_metric_samples 0                          signoz_projection_maintenance 1
+signoz_trace_delete_agents 2                     signoz_trace_delete_commands 0
+signoz_trace_delete_evidence 0                   signoz_trace_delete_evidence_media 0
+signoz_trace_delete_markers 0                    signoz_trace_delete_ownership 26
+signoz_trace_delete_writers 0                    signoz_trace_list_jobs 0
+signoz_trace_list_rows 0                         signoz_trace_media 0
+signoz_trace_media_original 0                    signoz_trace_media_quota 0
+signoz_trace_projection_coverage 1               signoz_trace_projections 26
+signoz_trace_sources 26                          signoz_trace_statistics 26
+signoz_traces 238
+
+agentlens
+agentlens_dataset 1                              agentlens_diagnoser 8
+agentlens_heartbeat 1                            agentlens_job 1
+agentlens_leader_lease 1                         agentlens_model_connection 0
+agentlens_sandbox_binding 0                      agentlens_sandbox_connection 0
+agentlens_sandbox_lease 0                        agentlens_space_admission 1
+agentlens_space_admission_cancel 0               agentlens_task 1
+agentlens_trace_deletion_activity 0              agentlens_trace_deletion_scope 0
+alembic_version 1
+```
+
+</details>
+
+The two local tags `aiv-all-in-one:0.8.1-amd64` and
+`aiv-all-in-one:0.8.1-amd64-seekdb141` coexisted on the same daemon.
+The saved candidate matched its inspected configuration, platform and
+layers. Verifying it against the ordinary image identity failed as expected.
+
+#### Fixed-version control
+
 To isolate the storage change, a local harness held the application at
 v0.8.0 and changed only pylibseekdb from 1.4.0.post2 to 1.4.1.post3 in
 a derivative of the verified image. It set the in-process installer target
