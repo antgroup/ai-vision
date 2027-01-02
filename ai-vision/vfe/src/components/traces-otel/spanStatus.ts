@@ -40,10 +40,27 @@ export function isReportedToolCallSpan(span: OTelSpan): boolean {
   )
 }
 
-/** Pilot can report a failed tool call while the OTel status remains UNSET. */
+/** Only newly ingested Codex projections carry a command-level decision. */
+export function codexCommandOutcome(attrs: OTelSpan["attributes"]) {
+  if (attrs?.["gen_ai.tool.name"] !== "exec") return
+  const result = attrs["aivision.codex.command_outcome"]
+  if (result === "error" || result === "unknown") return result
+  const exit = attrs["code.tool.exit_code"]
+  if (result === "ok" && (exit === "0" || exit === 0)) return result
+}
+
+/** A successful dispatch or an OK span alone can still describe a running tool. */
+export function hasConfirmedToolCompletion(attrs: OTelSpan["attributes"]) {
+  return (
+    attrs?.["pilot.tool.outcome"] === "ok" ||
+    codexCommandOutcome(attrs) === "ok"
+  )
+}
+
 export function hasPilotToolError(span: OTelSpan): boolean {
   return (
-    span.attributes?.["pilot.tool.outcome"] === "error" &&
+    (span.attributes?.["pilot.tool.outcome"] === "error" ||
+      codexCommandOutcome(span.attributes) === "error") &&
     isReportedToolCallSpan(span)
   )
 }

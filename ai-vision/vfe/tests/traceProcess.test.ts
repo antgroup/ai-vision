@@ -181,6 +181,37 @@ test("Codex exec keeps an explicit span error despite a zero exit", () => {
   checkExecOutcome(codexExecResult(0), "error", "ERROR")
 })
 
+test("Codex exec uses verified command failures in both process and detail", () => {
+  const result = [
+    codexExecResult(1)[0],
+    {
+      type: "text",
+      content: '{"command":"python3 check.py","stdout":"","exit_code":1}',
+    },
+  ]
+  const ok = { "pilot.tool.outcome": "ok" }
+  const failed = { ...ok, "aivision.codex.command_outcome": "error" }
+  for (const [fields, expected] of [
+    [{}, "unknown"],
+    [ok, "ok"],
+    [failed, "error"],
+    [{ ...failed, "gen_ai.tool.call.error": "" }, "error"],
+    [{ ...failed, "gen_ai.tool.call.error": "reported failure" }, "error"],
+    [{ ...ok, "aivision.codex.command_outcome": "unknown" }, "unknown"],
+    [{ "pilot.tool.outcome": "error" }, "error"],
+  ] as const) {
+    const tool = span("exec", {
+      "gen_ai.operation.name": "execute_tool",
+      "gen_ai.tool.name": "exec",
+      "gen_ai.tool.call.result": JSON.stringify(result),
+      ...fields,
+    })
+    const step = buildTraceProcess([tool]).entries[0]
+    assert.equal(step.outcome, expected)
+    assert.equal(resolveToolSpanOutcome(tool, result), expected)
+  }
+})
+
 test("metadata-only Codex model calls and tool calls appear in recorded order", () => {
   const process = buildTraceProcess(
     [

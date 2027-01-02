@@ -4,6 +4,7 @@ import {
 } from "../traces/shared/traceUserInput.ts"
 import { traceRecordedTextPart } from "../traces/shared/traceCodeTextParts.ts"
 import {
+  codexCommandOutcome,
   hasLangfuseErrorLevel,
   isRecognizedErrorStatusCode,
   normalizedStatusCode,
@@ -300,8 +301,7 @@ export function resolveToolOutcome(
   const transportFailure =
     (typeof result === "string" && CODEX_EXEC_FAILED.test(result)) ||
     (wrappedText !== null &&
-      (CODEX_EXEC_FAILED.test(wrappedText) ||
-        MCP_TOOL_ERROR.test(wrappedText)))
+      (CODEX_EXEC_FAILED.test(wrappedText) || MCP_TOOL_ERROR.test(wrappedText)))
   const direct = structuredToolOutcome(result, requireExitForSuccess)
   const message = structuredToolOutcome(
     relayToolMessageData(result),
@@ -399,6 +399,8 @@ export function resolveToolSpanOutcome(
     return "error"
   if (reported === "blocked" || reported === "cancelled") return "unknown"
   if (span.attributes?.["gen_ai.tool.call.error"]) return "error"
+  const command = codexCommandOutcome(span.attributes)
+  if (command === "error" || command === "unknown") return command
   const reportedExit = span.attributes?.["code.tool.exit_code"]
   const exitCode =
     typeof reportedExit === "string" &&
@@ -496,7 +498,13 @@ export function resolveSpanContent(
     }
   }
   const source = collectTraceUserInput([
-    { id: span.span_id, name: span.name, attributes: attrs, resource: span.resource, input },
+    {
+      id: span.span_id,
+      name: span.name,
+      attributes: attrs,
+      resource: span.resource,
+      input,
+    },
   ])[0]
   const user = source?.messages.at(-1)
   const inputs = sequence(input) ?? []

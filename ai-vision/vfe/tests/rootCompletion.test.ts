@@ -456,6 +456,38 @@ test("Preview and Errors keep the failed Pilot call after a successful retry", (
   assert.equal(rootCompletionEvidence(root)?.errorMarked, false)
 })
 
+test("Preview and Errors count a verified inner failure despite Pilot OK", () => {
+  const root = span("root", { end_time_unix_nano: END })
+  const tool = (id: string, name: string, outcome?: string) =>
+    span(id, {
+      parent_span_id: "root",
+      end_time_unix_nano: END,
+      attributes: {
+        "gen_ai.operation.name": "execute_tool",
+        "gen_ai.tool.name": name,
+        "pilot.tool.outcome": "ok",
+        "aivision.codex.command_outcome": outcome,
+      },
+    })
+  const value = trace([
+    root,
+    tool("exec", "exec", "error"),
+    tool("read", "read", "error"),
+    tool("unverified", "exec", "unknown"),
+    tool("unrelated", "exec"),
+  ])
+  assert.deepEqual(summarizeChildToolErrors(value, "root"), {
+    state: "verified",
+    count: 1,
+    spanIds: ["exec"],
+  })
+  const errors = filterSpans(value.spans, {
+    ...createSpanFilters(),
+    errorOnly: true,
+  })
+  assert.deepEqual([...errors], ["exec"])
+})
+
 test("child tool errors count only verified root descendants and never clear earlier errors", () => {
   const root = span("root", {
     status: { code: "UNSET", message: "" },

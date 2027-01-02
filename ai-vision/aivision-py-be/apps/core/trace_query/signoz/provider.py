@@ -29,6 +29,7 @@ from apps.core.services.observation_subject_service import (
     require_default_subject,
 )
 from apps.core.trace_query.config import resolve_configured_agent_product
+from apps.core.trace_query.semantics.codex_exec import COMMAND_OUTCOME
 from apps.core.trace_query.semantics.observations import (
     _pilot_has_envelope,
     _value_state,
@@ -233,7 +234,11 @@ def _preview_is_failed(span, attributes):
         return True
     if str(attributes.get("pilot.tool.outcome") or "").lower() in ("error", "cancelled", "blocked"):
         return True
-    return bool(attributes.get("error.type") or attributes.get("gen_ai.tool.call.error"))
+    return bool(
+        attributes.get("error.type")
+        or attributes.get("gen_ai.tool.call.error")
+        or attributes.get(COMMAND_OUTCOME) == "error"
+    )
 
 
 def _preview_evidence_ids(spans):
@@ -373,6 +378,8 @@ def _preview_evidence(span):
             value = attributes.get(key)
             if isinstance(value, str) and len(value) <= 512:
                 fields[key] = value
+        if attributes.get(COMMAND_OUTCOME) in ("error", "unknown"):
+            fields[COMMAND_OUTCOME] = attributes[COMMAND_OUTCOME]
         if skill := project_preview_skill(span):
             projected["previewSkill"] = skill
     elif attributes.get("gen_ai.span.kind") == "ENTRY":

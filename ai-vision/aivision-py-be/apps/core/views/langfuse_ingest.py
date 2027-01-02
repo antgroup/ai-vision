@@ -30,6 +30,7 @@ from apps.core.services.ingest_token import IngestTokenError, build_ingest_token
 from apps.core.services.key_cache import key_cache
 from apps.core.services.personal_diagnosis import sync_personal_diagnosis_after_commit
 from apps.core.services.signoz_integration import current_ingest_org_id
+from apps.core.trace_query.semantics.codex_exec import COMMAND_OUTCOME
 from apps.core.trace_query.semantics.pilot import PilotTool, pilot_tool_fields
 from apps.core.trace_query.semantics.sdk_metadata import (
     OTLP_PROVENANCE_KEYS,
@@ -228,10 +229,9 @@ def _set_attribute(attributes, key, **value):
 
 
 def _remove_provenance(attributes):
-    # These are derived from the OTLP envelope, never trusted from a client's
-    # flattened attributes. Remove duplicates too, before writing our values.
+    # Remove client copies, including duplicates, before deriving these values.
     for index in range(len(attributes) - 1, -1, -1):
-        if attributes[index].key in OTLP_PROVENANCE_KEYS:
+        if attributes[index].key in OTLP_PROVENANCE_KEYS or attributes[index].key == COMMAND_OUTCOME:
             del attributes[index]
 
 
@@ -1035,6 +1035,7 @@ def _normalize_pilot_tools(resource_spans, project=None):
     tools = []
     for scope in resource_spans.scope_spans:
         for span in scope.spans:
+            _remove_provenance(span.attributes)
             if (
                 _string_attribute(span.attributes, "gen_ai.span.kind") not in ("TOOL", "MCP")
                 and _string_attribute(span.attributes, "gen_ai.operation.name") != "execute_tool"
@@ -1124,7 +1125,6 @@ def _normalize_otlp_request(request, encoding, *, agent_product=None, agent=None
                     and _string_attribute(span.attributes, "gen_ai.span.kind") == "ENTRY"
                 ):
                     span.ClearField("parent_span_id")
-                _remove_provenance(span.attributes)
                 if pilot_resource:
                     for index in range(len(span.attributes) - 1, -1, -1):
                         if span.attributes[index].key == _SIGNOZ_PRODUCT_INDEX_ATTRIBUTE:
@@ -1134,6 +1134,8 @@ def _normalize_otlp_request(request, encoding, *, agent_product=None, agent=None
                         _SIGNOZ_PRODUCT_INDEX_ATTRIBUTE,
                         string_value=agent_product,
                     )
+                else:
+                    _remove_provenance(span.attributes)
                 for key, value in (
                     (OTLP_SCOPE_NAME, scope_spans.scope.name),
                     (OTLP_SCOPE_VERSION, scope_spans.scope.version),

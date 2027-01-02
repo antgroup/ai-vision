@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from apps.core.services.pilot_evidence import correlate_tools
 
+from .codex_exec import COMMAND_OUTCOME, CommandEvidence, projected_exit
 from .tool_outcome import (
     codex_script_failed,
     has_script_header,
@@ -179,6 +180,10 @@ def _transport_exit(fields):
 
 
 def _outcome(fields, status_code=0):
+    # HTTP events can also reach this path without OTLP attribute cleanup.
+    if COMMAND_OUTCOME in fields:
+        fields = fields.copy()
+        del fields[COMMAND_OUTCOME]
     status = fields.get("tool.result.status")
     success = fields.get("gen_ai.tool.success")
     if status in ("cancelled", "canceled", "blocked"):
@@ -225,9 +230,53 @@ def _outcome(fields, status_code=0):
     return outcome
 
 
+def _command_evidence(tool: PilotTool) -> CommandEvidence | None:
+    """Only direct three-field Codex projections need source verification."""
+    fields = tool.attributes
+    if (
+        fields.get("gen_ai.agent.name") != "codex"
+        or fields.get("gen_ai.tool.name") != "exec"
+        or fields.get("gen_ai.span.kind") == "MCP"
+        or fields.get("agentic.tool.type") == "mcp"
+        or fields.get("gen_ai.tool.type") == "mcp"
+        or _identity(tool, {})
+    ):
+        return None
+    blocks = script_result_blocks(fields.get("gen_ai.tool.call.result"))
+    if len(blocks) != 1 or not isinstance(blocks[0], dict):
+        return None
+    if blocks[0].keys() not in (
+        {"command", "stdout", "exit_code"},
+        {"command", "output", "exit_code"},
+    ):
+        return None
+
+    reported = fields.get("pilot.tool.outcome")
+    if reported in ("blocked", "cancelled"):
+        return CommandEvidence(reported)
+    # Printed JSON can resemble native command metadata. Check the remaining
+    # status signals independently, keeping the span intact.
+    outcome = _outcome({**fields, "gen_ai.tool.call.result": ""}, tool.status_code)
+    if outcome in ("blocked", "cancelled"):
+        return CommandEvidence(outcome)
+    command = projected_exit(fields.get("gen_ai.tool.call.arguments"), blocks[0])
+    if command and command.outcome == "error":
+        return command
+    if outcome == "error" or fields.get("gen_ai.tool.call.error"):
+        return CommandEvidence("error")
+    if command is None:
+        return CommandEvidence("unknown")
+    # For a verified last exit of zero, retain any independent tool status.
+    return command if command.exit_code is not None else CommandEvidence(outcome)
+
+
 def pilot_tool_fields(tools: list[PilotTool], *, project=None, require_evidence=False):
     declarations = {}
-    outcomes = [_outcome(tool.attributes, tool.status_code) for tool in tools]
+    commands = [_command_evidence(tool) for tool in tools]
+    outcomes = [
+        command.outcome if command else _outcome(tool.attributes, tool.status_code)
+        for tool, command in zip(tools, commands, strict=True)
+    ]
     for tool, outcome in zip(tools, outcomes, strict=True):
         if not tool.scope or not tool.end or tool.failed:
             continue
@@ -242,12 +291,30 @@ def pilot_tool_fields(tools: list[PilotTool], *, project=None, require_evidence=
             )
 
     correlate_tools(project, tools, declarations, outcomes, require_evidence=require_evidence)
-    for tool, outcome in zip(tools, outcomes, strict=True):
+    for tool, outcome, command in zip(tools, outcomes, commands, strict=True):
         derived = {}
+        if command and outcome not in ("blocked", "cancelled"):
+            # A later HTTP success describes the wrapper, not the inner command.
+            if outcome != "error":
+                outcome = command.outcome
+            if outcome in ("error", "unknown"):
+                derived[COMMAND_OUTCOME] = outcome
+            elif (
+                command.exit_code == 0
+                and tool.attributes.get("pilot.tool.outcome") in ("unknown", "")
+            ):
+                # Ingestion preserves the original attribute, even when it is empty.
+                derived[COMMAND_OUTCOME] = "ok"
+            if (
+                command.exit_code is not None
+                and command.outcome == outcome
+                and "code.tool.exit_code" not in tool.attributes
+            ):
+                derived["code.tool.exit_code"] = str(command.exit_code)
+        elif outcome == "error" and (exit_code := _transport_exit(tool.attributes)):
+            derived["code.tool.exit_code"] = str(exit_code)
         if outcome != "unknown":
             derived["pilot.tool.outcome"] = outcome
-        if outcome == "error" and (exit_code := _transport_exit(tool.attributes)):
-            derived["code.tool.exit_code"] = str(exit_code)
         if outcome in ("error", "cancelled", "blocked") and not tool.attributes.get(
             "error.type"
         ):
