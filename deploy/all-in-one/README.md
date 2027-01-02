@@ -143,6 +143,208 @@ telemetry and retained Traces, and use the original SpaceKey to ingest and read
 a new Trace after recovery, upgrade and recreation. A successful run removes
 its resources. A failed run leaves its uniquely named resources for inspection.
 
+## Rehearse the seekdb 1.4.1 candidate on Linux amd64
+
+[The storage change in seekdb 1.4.1](https://docs.seekdb.ai/seekdb/releasenote-v1.4.1/)
+requires a logical migration. Use a dedicated host and an offline candidate
+directory. The released images and default build pins remain unchanged.
+For a compatible v0.8.1 source candidate, add `--seekdb-141` to
+`build_candidate.py` with `--architecture amd64`. The builder verifies the
+1.4.1.post3 wheel against its SHA-256. The image archive and manifest use
+`aiv-all-in-one:0.8.1-amd64-seekdb141`, so the default
+`aiv-all-in-one:0.8.1-amd64` can coexist on the same daemon. Rebuild any
+earlier migration candidate that shares the default tag. Keep the two
+bundles in separate directories because their filenames still match.
+
+Run the bundled installer with `--upgrade --from-dir "$candidate_dir" --name "$instance"`
+on a supported v0.7.1 or v0.8.0 source. Keep a separate backup and reserve
+exclusive access through recovery. The installer probes the pinned source
+and target images before downtime. Budget three times the current data
+size plus the larger of 20% or 1 GiB. The Docker writable layer must also
+accommodate a physical working copy. Allow enough time for export and
+import by setting `--timeout` in seconds.
+
+1. Stop the entire source container cleanly. The old engine opens a working
+   copy inside its own writable layer. The original volume stays read-only.
+2. A private exchange volume holds settings, the SigNoz metastore and a
+   compressed logical stream for the `aivision`, `signoz` and `agentlens`
+   databases. It contains credentials and must be protected like the source.
+   The importer sees only that exchange and an empty target. The old
+   compression name is mapped to the new engine's `zstd` table option.
+3. Check engine identity, base table definitions and row counts before
+   application migrations. Rebuilding a Django table can reverse the order
+   of named foreign keys in `SHOW CREATE TABLE`. The comparison accepts
+   reordered foreign keys but still checks every constraint name, column,
+   referenced table and action. Column and index order must match.
+   The format covers the product's base tables.
+   Views are rejected. Custom routines, triggers and grants are outside
+   this migration's scope.
+4. Apply the same isolated startup and recovery boundaries described above.
+   Before the source is renamed to `<name>-before-upgrade`, failures remove
+   owned staging resources and restore the old container. After the rename
+   only the target may resume. Recreate with the same candidate bundle.
+   The installer checks the volume engine label even when release tags match.
+
+### Separate checks for the engine and the application
+
+For an engine-only check, use two Python 3.11 environments with PyMySQL 1.1.2
+and pylibseekdb 1.4.0.post2 and 1.4.1.post3 respectively. Set `TMPDIR` to a
+private directory. The [Linux amd64 receipt](seekdb-rehearsal-amd64.json)
+records synthetic database rows, a truncated import, a successful recovery
+write, rejection of a nonempty target and target-only restart after an
+unclean process exit. The temporary directories survive until all checks
+finish. This drill does not exercise application authentication or Docker.
+
+```sh
+python3 deploy/all-in-one/seekdb_rehearsal.py --old-python "$old_python" \
+  --new-python "$new_python" --receipt "$new_receipt"
+```
+
+The separate end-to-end drill requires a native Docker host and both verified
+bundles. It truncates the export before import, checks original account reads
+and a pricing write on recovery, then upgrades, records both Trace IDs,
+operations and statuses, ingests another Trace using the original SpaceKey,
+kills the upgraded smoke container and recreates it on the committed volume.
+Use a fresh receipt path for each run.
+
+```sh
+python3 deploy/all-in-one/upgrade_smoke.py --source-dir "$source_dir" \
+  --target-dir "$candidate_dir" --architecture amd64 --seekdb-141 --receipt "$receipt"
+```
+
+### Docker application checks on Linux amd64
+
+#### Cross-version check from v0.8.0 to a local v0.8.1 candidate
+
+Docker 29.10.1 ran the verified v0.8.0 image with pylibseekdb 1.4.0.post2.
+The target was a local derivative of the checksum-verified v0.8.1
+Linux amd64 archive. The harness replaced the embedded database package
+with the exact 1.4.1.post3 wheel pinned in `CANDIDATE_WHEELS`. It invoked
+the installer's upgrade and recovery functions with their normal v0.8.1
+target and ran the `PersonalData` checks from `upgrade_smoke.py`. This
+exercises the application and storage migration. Qualifying a release
+bundle still requires the offline drill above.
+
+The application checks used a fresh login to verify the account, personal
+Space, Agent configuration, pricing rule and diagnosis. They also checked
+the stored settings without recording their contents or checksum.
+
+```text
+Elapsed   Verified event
+147.16s   Read the original success and failure from the source
+285.87s   Rejected a truncated exchange and restored the original container
+291.67s   Read both Traces and saved a new pricing rule on the source
+516.08s   Read both Traces and pricing rules on the target, retained the stopped source
+520.57s   Ingested and read a third Trace using the original SpaceKey
+611.92s   After SIGKILL (exit 137), read all three on the recreated target
+616.95s   Ingested and read a fourth Trace using the same key
+620.90s   Cleaned up the disposable deployment
+
+Synthetic Trace ID                 Operation         Status
+0171d94ea44f1602149ab165b8eecccd   prepare_context   OK
+72fb06d02d466354fe4de68bab2b51fa   prepare_context   ERROR
+479a79bd3c156f8d20ea5b19b8dee118   prepare_context   OK
+613fa6930050461639abed45c40881af   prepare_context   OK
+
+Verified aivision: 58 tables, 532 rows.
+Verified signoz: 21 tables, 447 rows.
+Verified agentlens: 15 tables, 15 rows.
+```
+
+<details>
+<summary>Matching export and import counts for all 94 tables before application startup</summary>
+
+```text
+aivision
+aivision_agent 3                                 aivision_agent_dashboard_panel 0
+aivision_agent_installation 0                    aivision_agent_type_config 35
+aivision_api_key 0                               aivision_auth_audit_log 4
+aivision_auth_refresh_token 4                    aivision_auth_session 4
+aivision_datasource 105                          aivision_deleted_pilot_trace 0
+aivision_diagnosis_quick_run_request 1           aivision_diagnosis_run_trace 1
+aivision_labs_mcp_server_config 0                aivision_labs_skill_config 0
+aivision_model_exchange_rate_snapshot 0          aivision_model_exchange_rate_state 0
+aivision_model_pricing_catalog_snapshot 1        aivision_model_pricing_catalog_state 1
+aivision_model_pricing_rule 2                    aivision_native_trace_writer 0
+aivision_observation_endpoint_config 0           aivision_observation_subject_binding 2
+aivision_observation_upstream_key_cleanup 0      aivision_pilot_forward_receipt 0
+aivision_pilot_http_receipt 0                    aivision_pilot_tool_evidence 0
+aivision_pilot_upgrade_receipt 0                 aivision_platform_config 2
+aivision_powercontext_connection 0               aivision_sandbox_installation_session 0
+aivision_session 0                               aivision_space 2
+aivision_space_archive_attempt 0                 aivision_space_datasource_binding 0
+aivision_space_invitation 0                      aivision_space_key 1
+aivision_space_member 2                          aivision_space_observation_credential 0
+aivision_space_observation_project 0             aivision_space_operation_log 2
+aivision_telemetry_import_job 0                  aivision_telemetry_import_stage 0
+aivision_telemetry_import_trace 0                aivision_trace_assistant_run 0
+aivision_trace_assistant_trace 0                 aivision_trace_delete_quota 0
+aivision_trace_deletion_command 0                aivision_user 2
+auth_group 0                                     auth_group_permissions 0
+auth_permission 216                              auth_user 0
+auth_user_groups 0                               auth_user_user_permissions 0
+django_admin_log 0                               django_content_type 54
+django_migrations 88                             django_session 0
+
+signoz
+signoz_call_statistics 101                       signoz_logs 0
+signoz_metric_samples 0                          signoz_projection_maintenance 1
+signoz_trace_delete_agents 2                     signoz_trace_delete_commands 0
+signoz_trace_delete_evidence 0                   signoz_trace_delete_evidence_media 0
+signoz_trace_delete_markers 0                    signoz_trace_delete_ownership 26
+signoz_trace_delete_writers 0                    signoz_trace_list_jobs 0
+signoz_trace_list_rows 0                         signoz_trace_media 0
+signoz_trace_media_original 0                    signoz_trace_media_quota 0
+signoz_trace_projection_coverage 1               signoz_trace_projections 26
+signoz_trace_sources 26                          signoz_trace_statistics 26
+signoz_traces 238
+
+agentlens
+agentlens_dataset 1                              agentlens_diagnoser 8
+agentlens_heartbeat 1                            agentlens_job 1
+agentlens_leader_lease 1                         agentlens_model_connection 0
+agentlens_sandbox_binding 0                      agentlens_sandbox_connection 0
+agentlens_sandbox_lease 0                        agentlens_space_admission 1
+agentlens_space_admission_cancel 0               agentlens_task 1
+agentlens_trace_deletion_activity 0              agentlens_trace_deletion_scope 0
+alembic_version 1
+```
+
+</details>
+
+The two local tags `aiv-all-in-one:0.8.1-amd64` and
+`aiv-all-in-one:0.8.1-amd64-seekdb141` coexisted on the same daemon.
+The saved candidate matched its inspected configuration, platform and
+layers. Verifying it against the ordinary image identity failed as expected.
+
+#### Fixed-version control
+
+To isolate the storage change, a local harness held the application at
+v0.8.0 and changed only pylibseekdb from 1.4.0.post2 to 1.4.1.post3 in
+a derivative of the verified image. It set the in-process installer target
+to v0.8.0 for this check. Docker 29.10.1 ran the installer functions and
+the application checks from `upgrade_smoke.py` with disposable credentials.
+This run covers the engine transition within one application version.
+
+```text
+Elapsed   Verified event
+152.90s   Original account, personal Space, Agent, pricing and diagnosis read
+303.01s   Truncated import rejected, original container healthy again
+309.52s   Both original Traces read and a new pricing rule saved
+529.77s   Target healthy, settings unchanged, source stopped with its volume
+          aivision 58 tables / 532 rows, signoz 21 / 447, agentlens 15 / 15
+533.32s   Third Trace written with the original SpaceKey
+618.79s   After SIGKILL (137), new container read all three from the target
+623.11s   Fourth Trace ingested and read using the original SpaceKey
+626.88s   Owned test resources removed
+
+Synthetic Trace ID                 Operation         Status
+9040ffe925faab47657e2c7c7ea11250    prepare_context   OK
+03bac115e69d2e5e0959c47eeaae9a07    prepare_context   ERROR
+981b4b60fe894d01546f9f242f595adb    prepare_context   OK
+5865f7ebda80fe2d980cd062de318eaf    prepare_context   OK
+```
+
 ## Prepare an offline candidate from a qualified release build
 
 Use the exact source checkout, `release-assets-<attempt>` directory, and `candidate-acceptance.json` from a successful product workflow. Keep the assets as downloaded. The preparation command checks the frozen acceptance, resolves each of the five image indexes to its target Linux manifest and config digest, and stages files from the exact locally loaded images. The backend and diagnosis images must share the pinned Python 3.11 Bookworm base. Preload that base and the accepted images for the selected architecture.

@@ -35,6 +35,16 @@ if [ "$FAULT" = low_disk ] && [ "$1" = exec ] && [ "$2" = "$ORIGINAL" ] && [ "$3
         --mount "type=volume,source=$SOURCE_VOLUME,target=/data,readonly,volume-nocopy" \
         "$image" -ec 'df() { command df -B1 --output=avail /dev/shm; }; '"$5"
 fi
+if [ "$FAULT" = import_failure ] && [ "$1" = run ]; then
+    for last; do :; done
+    if [ "$last" = import ]; then
+        image=$("$ENGINE" inspect --format '{{.Image}}' "$ORIGINAL")
+        "$ENGINE" run --rm --pull never --network none --entrypoint truncate \
+            --mount "type=volume,source=$EXCHANGE,target=/exchange,volume-nocopy" \
+            "$image" -s -8 /exchange/logical.jsonl.gz
+        touch "$HOME/import-probe"
+    fi
+fi
 if [ "$FAULT" = migration_failure ] && [ "$1" = create ] && [ "$2" = --name ] && [ "$3" = "$STAGE" ]; then
     id=$("$ENGINE" "$@")
     "$ENGINE" cp "$HOME/probe.py" "$id:/opt/aivision/backend/apps/core/migrations/9999_upgrade_probe.py"
@@ -123,14 +133,14 @@ def fail_upgrade(installer, directory, name, original, fault, env):
         env = {**env, "HOME": str(home), "DOCKER_CONFIG": env.get("DOCKER_CONFIG", str(Path.home() / ".docker"))}
         interrupted = fault in ("interruption", "before_cutover", "after_cutover")
         probe_env = env.copy()
-        if fault in ("low_disk", "migration_failure", "before_cutover", "after_cutover"):
+        if fault in ("low_disk", "import_failure", "migration_failure", "before_cutover", "after_cutover"):
             wrapper = home / "docker"
             wrapper.write_text(DOCKER)
             wrapper.chmod(0o700)
             (home / "probe.py").write_text(MIGRATION)
             probe_env.update(PATH=str(home) + os.pathsep + env["PATH"], ENGINE=shutil.which("docker"),
                              ORIGINAL=original, BACKUP=name + "-before-upgrade", SOURCE_VOLUME=name + "-data",
-                             STAGE=name + "-upgrade-check", FAULT=fault)
+                             STAGE=name + "-upgrade-check", EXCHANGE=name + "-upgrade-export", FAULT=fault)
         base = [*installer, "--name", name, "--timeout", "1" if fault == "health_failure" else "600"]
         args = [*base, "--from-dir", str(directory), "--upgrade"]
         if interrupted:
@@ -147,11 +157,14 @@ def fail_upgrade(installer, directory, name, original, fault, env):
                 "ownership": "Expected an installer-managed container",
                 "shared_volume": "must belong exclusively",
                 "low_disk": "Insufficient disk space",
+                "import_failure": "Logical seekdb import failed before cutover",
                 "migration_failure": "did not become ready during migration",
                 "health_failure": "did not become ready during migration",
             }[fault]
             require(result.returncode == 1 and reason in result.stderr,
                     f"The installer did not reject {fault} for the expected reason.")
+        if fault == "import_failure":
+            require((home / "import-probe").is_file(), "The logical import fault was not injected.")
         if fault in ("migration_failure", "health_failure", "interruption"):
             verify_diagnostics(home, name, result.stderr, fault)
 

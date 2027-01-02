@@ -49,6 +49,7 @@ class UpgradeTests(unittest.TestCase):
         self.output = self.mock("output", side_effect=self.docker)
         self.info = self.mock("container_info", side_effect=lambda n: self.source if n == NAME else None)
         self.mock("verified_image")
+        self.mock("seekdb_version", return_value=aio.LEGACY_ENGINE)
         self.mock("verify_resource", return_value=True)
         self.stop = self.mock("clean_stop")
         self.migrate = self.mock("migrate_copy", return_value="stage")
@@ -115,7 +116,7 @@ class UpgradeTests(unittest.TestCase):
         self.assertNotIn(("start", "live"), self.commands)
 
     def test_migration_exhausts_space_after_preflight(self):
-        def fill_disk(*args):
+        def fill_disk(*args, **kwargs):
             self.free, self.copy_exists = 0, True
             helper = {"Id": "copy", "Config": {"Labels": aio.upgrade_labels(NAME, SOURCE)}}
             self.info.side_effect = {

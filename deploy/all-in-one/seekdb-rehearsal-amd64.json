@@ -1,0 +1,172 @@
+{
+  "host": [
+    "Linux",
+    "x86_64",
+    "5.10.134-18.al8.x86_64"
+  ],
+  "events": [
+    {
+      "phase": "seed",
+      "elapsed_seconds": 3.08,
+      "verified": [
+        [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "lookup",
+          "OK"
+        ],
+        [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "checkout",
+          "ERROR"
+        ]
+      ]
+    },
+    {
+      "phase": "export",
+      "elapsed_seconds": 6.14,
+      "verified": {
+        "wheel": "1.4.0.post2",
+        "engine": "5.7.25-OceanBase seekdb-v1.4.0.0",
+        "tables": {
+          "aivision": {
+            "resources": 1
+          },
+          "signoz": {
+            "traces": 2
+          },
+          "agentlens": {
+            "empty_table": 0,
+            "jobs": 113
+          }
+        }
+      }
+    },
+    {
+      "phase": "import",
+      "elapsed_seconds": 9.95,
+      "verified": "truncated archive"
+    },
+    {
+      "phase": "recover",
+      "elapsed_seconds": 13.38,
+      "verified": [
+        [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "lookup",
+          "OK"
+        ],
+        [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "checkout",
+          "ERROR"
+        ]
+      ]
+    },
+    {
+      "phase": "export",
+      "elapsed_seconds": 17.26,
+      "verified": {
+        "wheel": "1.4.0.post2",
+        "engine": "5.7.25-OceanBase seekdb-v1.4.0.0",
+        "tables": {
+          "aivision": {
+            "resources": 1
+          },
+          "signoz": {
+            "traces": 2
+          },
+          "agentlens": {
+            "empty_table": 0,
+            "jobs": 113
+          }
+        }
+      }
+    },
+    {
+      "phase": "import",
+      "elapsed_seconds": 17.45,
+      "verified": "nonempty target"
+    },
+    {
+      "phase": "import",
+      "elapsed_seconds": 21.26,
+      "verified": {
+        "wheel": "1.4.1.post3",
+        "engine": "5.7.25-OceanBase seekdb-v1.4.1.1",
+        "tables": {
+          "aivision": {
+            "resources": 1
+          },
+          "signoz": {
+            "traces": 2
+          },
+          "agentlens": {
+            "empty_table": 0,
+            "jobs": 113
+          }
+        }
+      }
+    },
+    {
+      "phase": "validate",
+      "elapsed_seconds": 24.69,
+      "verified": [
+        [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "lookup",
+          "OK"
+        ],
+        [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "checkout",
+          "ERROR"
+        ]
+      ]
+    },
+    {
+      "phase": "append",
+      "elapsed_seconds": 27.67,
+      "verified": [
+        [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "lookup",
+          "OK"
+        ],
+        [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "checkout",
+          "ERROR"
+        ],
+        [
+          "cccccccccccccccccccccccccccccccc",
+          "confirm",
+          "OK"
+        ]
+      ],
+      "unclean_exit": 23
+    },
+    {
+      "phase": "restart",
+      "elapsed_seconds": 29.7,
+      "verified": [
+        [
+          "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          "lookup",
+          "OK"
+        ],
+        [
+          "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          "checkout",
+          "ERROR"
+        ],
+        [
+          "cccccccccccccccccccccccccccccccc",
+          "confirm",
+          "OK"
+        ]
+      ]
+    }
+  ],
+  "cutover_seconds": 24.69,
+  "original_retained_through_restart": true
+}

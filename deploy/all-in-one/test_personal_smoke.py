@@ -19,6 +19,7 @@ import unittest
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 
+import build_candidate
 from sample_trace import Platform, main as sample_main, prepare_demo, trace_complete
 from smoke import (
     QualificationError, inspect, memory_request, read_candidate, read_diagnosis, require_archive_parity, verify_running,
@@ -45,7 +46,7 @@ class InstallerTelemetryEnvironmentTests(unittest.TestCase):
             "AIVISION_NATIVE_TRACE_MAX_WINDOWS": "150",
             "AIVISION_TELEMETRY_IMPORT_ENABLED": "true",
             "AIVISION_TELEMETRY_IMPORT_BACKEND_REPLICAS": "2",
-        }, clear=True), patch.object(installer, "prepare_resource"), \
+        }, clear=True), patch.object(installer, "prepare_resource"), patch.object(installer, "seekdb_version"), \
              patch.object(installer, "output", side_effect=["container-id", healthy]) as docker, \
              redirect_stdout(StringIO()):
             installer.install(args, manifest, None, ({}, {}, "candidate-data"), image="sha256:fixture")
@@ -198,6 +199,54 @@ class CandidateTests(unittest.TestCase):
             f"{self.digest(path.read_bytes())}  {path.name}\n"
             for path in sorted(self.root.iterdir()) if path != sums
         ))
+
+    def test_local_upgrade_selects_its_archive_with_the_other_build_already_tagged(self):
+        release = {"product_version": "0.8.1", "images": {}}
+        variants = []
+        configs = {}
+        for logical in (False, True):
+            with patch.object(build_candidate.platform, "system", return_value="Linux"), \
+                    patch.object(build_candidate.platform, "machine", return_value="x86_64"), \
+                    patch.object(build_candidate.subprocess, "check_output", return_value="linux/amd64"), \
+                    patch.object(build_candidate, "candidate", return_value=(release, {})), \
+                    patch.object(build_candidate, "run") as run:
+                build_candidate.build("amd64", self.root, self.root, self.root / "out", seekdb_141=logical)
+            command, = [call.args for call in run.call_args_list if "--tag" in call.args]
+            tag = command[command.index("--tag") + 1]
+            config = json.dumps({"os": "linux", "architecture": "amd64", "logical": logical}).encode()
+            image_id = "sha256:" + self.digest(config)
+            configs[image_id] = config
+            variants.append({**self.manifest, "image_tag": tag, "image_id": image_id, "release_tag": "v0.8.1"})
+
+        ordinary, candidate = variants
+        args = SimpleNamespace(upgrade=True, image_source="archive", archive_format="auto")
+        for local, selected in ((ordinary, candidate), (candidate, ordinary)):
+            with self.subTest(local=local["image_id"]), patch.object(installer, "install") as install, \
+                    patch.object(installer, "output", side_effect=[
+                        local["image_tag"], local["image_id"] + " linux/amd64",
+                    ]), patch.object(installer.subprocess, "Popen") as save:
+                child = save.return_value.__enter__.return_value
+                child.stdout = BytesIO()
+                path = local["image_id"].removeprefix("sha256:") + ".json"
+                layout = json.dumps([{"Config": path}]).encode()
+                with tarfile.open(fileobj=child.stdout, mode="w") as archive:
+                    for name, raw in ((path, configs[local["image_id"]]), ("manifest.json", layout)):
+                        entry = tarfile.TarInfo(name)
+                        entry.size = len(raw)
+                        archive.addfile(entry, BytesIO(raw))
+                child.stdout.seek(0)
+                child.wait.return_value = 0
+                installer.deploy(args, self.root, None, selected, None, False)
+                install.assert_called_once_with(args, selected, self.root / selected["archive"], None, image=None)
+                save.assert_not_called()
+                with patch.object(installer, "output", side_effect=[
+                        selected["image_tag"], local["image_id"] + " linux/amd64",
+                ]), self.assertRaisesRegex(ValueError, "manifest identity"):
+                    installer.deploy(args, self.root, None, selected, None, False)
+                install.assert_called_once()
+
+        self.assertEqual(ordinary["image_tag"], "aiv-all-in-one:0.8.1-amd64")
+        self.assertEqual(candidate["image_tag"], "aiv-all-in-one:0.8.1-amd64-seekdb141")
 
     def test_candidate_binds_exact_source_and_attempt(self):
         manifest, _ = read_candidate(self.root, "amd64", SOURCE, BUILD)
