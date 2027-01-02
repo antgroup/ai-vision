@@ -35,6 +35,8 @@ export const guideSteps = [
   ...connectionSteps,
   ...dashboardSteps,
   "traces",
+  "investigateB",
+  "investigateA",
   "enhanced",
   "enhancedCall",
   "mcpConfig",
@@ -122,6 +124,11 @@ export function readGuideProgress(key: string): GuideProgress | null {
         (value.demo.qualityUrl !== undefined &&
           (typeof value.demo.qualityUrl !== "string" ||
             !value.demo.qualityUrl.startsWith("/badcase?"))))
+    )
+      return null
+    if (
+      (value.step === "investigateB" || value.step === "investigateA") &&
+      !value.demo?.comparisonTraceId
     )
       return null
     return value
