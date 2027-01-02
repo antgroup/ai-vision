@@ -105,3 +105,58 @@ ABI 1.3.0 发布前需排空旧可执行 Task 或保留兼容 Worker。reservati
 ### 实施说明
 
 源实现和离线合同已实现；Task 4 报告记录精确检查、风险及待补真实 gate。
+
+## task-attempt-ownership@20270101-0702
+
+**Serialize cancellation, terminal publication and request admission**
+
+```yaml
+record_id: task/attempt-ownership@20270101-0702
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2027-01-01T07:02+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/attempt-ownership@20261009-1945
+related_records:
+  - task/lifecycle@20270101-0702
+  - task/judge-request-budget@20270101-0702
+affected_objects:
+  - scheduler
+  - task-runner
+  - task-stats
+  - diagnosis-record
+  - llm-judge
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+An older attempt can still receive model responses after cancellation or rescue.
+
+### Decision
+
+Only the RUNNING worker and attempt without a cancellation request can publish success or failure with complete statistics. Only the winner emits terminal TaskStats. Cancellation uses the same ownership condition with a non-null request time. A losing writer cannot overwrite a newer attempt.
+
+The current owner checks before the next sample. Check Judge permission under the task row lock before dispatch, including retries. A committed dispatch may complete or time out. Accept late accounting for its own ticket without changing state, snapshot or statistics. Never repeat HTTP to repair accounting. Select the highest attempt per logical record, breaking ties by the latest period.
+
+### Unchanged
+
+The Master's lease token remains separate from task ownership. In-flight code is not forcibly interrupted.
+
+### Impact and risks
+
+One short read per sample and independent Judge transactions add database traffic. Clients may observe pending usage before final accounting.
+
+### Alternatives
+
+Checking only once at task entry cannot prevent retries or new samples after cancellation.
+
+### Validation
+
+Exercise stale owners, loss during a request, simultaneous cancellation and success, late finishes and reserved but undispatched tickets.
+
+### Implementation notes
+
+Use narrow reads and conditional writes. Do not hold task locks across network calls.

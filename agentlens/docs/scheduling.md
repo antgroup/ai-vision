@@ -127,7 +127,7 @@ T=120~150s  Worker B 的 ElectorLoop tick 发现 expires_at < NOW
                     │SUCCEED │ │ FAILED   │（终态，不自动重试）
                     └────────┘ └─────────┘
 
-         PENDING/DISPATCHED 可 cancel → CANCELED；RUNNING 不可取消
+         PENDING/DISPATCHED 可直接取消；RUNNING 接受取消后收尾 → CANCELED
 ```
 
 ### 调度流程（Master 视角）
@@ -222,9 +222,9 @@ Client，刷出 BatchSpanProcessor 中剩余记录。再次当选 Master 时创�
 | 检查项 | 条件 | 操作 |
 |---|---|---|
 | dispatch 超时 | `status=dispatched` 且 `gmt_modified < NOW-300s` | 未超限则回退 PENDING；超限则 FAILED |
-| 死节点救援 | `status=running` 且 worker 心跳已过期 | 未超限则回退 PENDING；超限则 FAILED |
+| 死节点救援 | `status=running` 且 worker 心跳已过期 | 已接受取消则 CANCELED；否则按尝试次数处理 |
 
-上述两类恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
+排除已接受取消的任务后，上述两类恢复与 worker 进程启动时对本 worker 遗留 `DISPATCHED/RUNNING` Task 的恢复，共用
 `MAX_TASK_ATTEMPTS` 判断：`attempt` 小于上限时保留原 `scheduled_at`、清理 worker 和旧 Stats 并回退
 PENDING；大于等于上限时清理旧 Stats 并直接 FAILED。`attempt` 仍只在
 `DISPATCHED -> RUNNING` 时加一，默认最多开始两次实际执行。未进入 RUNNING 的重复 dispatch 超时不会
@@ -294,15 +294,14 @@ Worker 收到 `POST /internal/execute` 后：
    - DiagnosisRecord 优先使用 Trace 精确对象时间；无法提取时回退本次 Task 的业务时间
    - Selector target metadata在Executor返回后统一写入；旧exp_ver_id等历史字段按保存事实读取
    - 已明确评判为无问题才按 GOOD 处理；SigNoz 诊断器局部输入无效可由 pre_evaluate skip
-   - Runner 不在逐 Trace 路径查询 Task 状态或 worker/attempt 所有权；旧 attempt 仍可写物理记录
+   - 新 Trace 开始前检查所有权和取消请求；在途检查仍可能写入物理记录
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
 7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
-   从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+   从头执行，旧 attempt 在下一次检查时停止。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING 接受取消后保留 Worker 名额直至收尾。取消任务不写入终态 TaskStats。
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。
@@ -310,6 +309,26 @@ Worker 收到 `POST /internal/execute` 后：
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。
+
+### 运行中取消
+
+`POST /api/v1/task/{uuid}/cancel` 在任务行锁下记录首次请求时间。若接管先发生，
+取消作用于同一任务的当前状态。若成功或失败已经提交，取消返回冲突。取消先提交时，
+成功、失败、延后执行及救援都无法覆盖请求或重派任务。
+
+Worker 在开始批次、非默认预评估和逐条评估时检查状态与当前 attempt。每次模型派发
+（包括重试和归因）都须重新核对任务。已在数据库取得派发许可的请求视为在途，
+允许返回或走原超时。正在进行的读取、规则、退避和网络调用不会被强制打断。
+同一输入的并行检查收尾后关闭执行器。进程丢失时，启动恢复或 Master 救援直接收敛至
+CANCELED。后续响应只补记用量，不恢复执行或改变终态。
+
+有界任务保留原有请求票据与保守额度。普通窗口的模型请求在同一列使用 schema 2，
+仅保存累计观测和未决票据，完成时移除相应票据，不记录请求正文或凭证。
+无模型请求的规则任务不创建请求账本。缺失用量保持未知，真实零值参与覆盖统计。
+已写入的明细遵守原保留策略，不完整的任务不生成成功趋势快照。
+
+上线前排空旧 Worker，先应用 015 再部署兼容的 Worker 和 API。旧行的请求时间为 NULL。
+降级前需完成正在取消的任务，旧版无法展示无预算窗口的新观测。
 
 ### 手动触发流程
 

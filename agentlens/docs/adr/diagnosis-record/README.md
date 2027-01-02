@@ -54,8 +54,10 @@ Trace 级诊断记录、保存策略与查询。本文件维护对象范围；�
 | Task Runner → Diagnosis Record | [task-runner/execution-result@20260823-0234](../task-runner/execution-result.md#task-runner-execution-result20260823-0234) | 终态 CAS 成功后才发布权威执行结果 |
 | Task → Diagnosis Record | [task/attempt-ownership@20260823-0234](../task/attempt-ownership.md#task-attempt-ownership20260823-0234) | 以 worker、attempt 和状态 fence 决定终态所有权 |
 | Task → Diagnosis Record | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
+| Task → Diagnosis Record | [task/attempt-ownership@20270101-0702](../task/attempt-ownership.md#task-attempt-ownership20270101-0702) | Serialize cancellation, terminal publication and request admission |
 | Task → Diagnosis Record | [task/execution-snapshot@20261010-0350](../task/execution-snapshot.md#task-execution-snapshot20261010-0350) | ABI1.4 专项冻结；安全历史读取与全 pool 物理发布门禁 |
 | Task → Diagnosis Record | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
+| Task → Diagnosis Record | [task/judge-request-budget@20270101-0702](../task/judge-request-budget.md#task-judge-request-budget20270101-0702) | Keep bounded budgets and retain uncapped window observations through cancellation |
 | Trace Retrieval → Diagnosis Record | [trace-retrieval/detail-replay@20260823-0234](../trace-retrieval/detail-replay.md#trace-retrieval-detail-replay20260823-0234) | 通过注入的查询源回放托管数仓轨迹 |
 | Executor ↔ Diagnosis Record | [executor/plugin-contract@20260823-1933](../executor/plugin-contract.md#executor-plugin-contract20260823-1933) | Executor 只返回诊断事实与执行观测 |
 | Executor ↔ Diagnosis Record | [executor/result-parsing@20260823-1933](../executor/result-parsing.md#executor-result-parsing20260823-1933) | 直接解析 Metric verdict 并统一 Trial 合同 |

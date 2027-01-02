@@ -9,12 +9,20 @@ const endTime = sourceTime + 6_000
 const finished = "2026-11-30T09:10:00Z"
 const older = "2026-11-29T07:00:00Z"
 
-async function fixture(page: Page, ids: string[] | null, spaceType: 1 | 2 = 2) {
-  await prepare(page)
+async function fixture(
+  page: Page,
+  ids: string[] | null,
+  spaceType: 1 | 2 = 2,
+  language = "en-US",
+  canManage = true
+) {
+  await prepare(page, language)
   await mcpPage(page, {
     navigate: false,
     spaceType,
-    spacePermissions: ["diagnosis.read", "diagnosis.job.manage"],
+    spacePermissions: canManage
+      ? ["diagnosis.read", "diagnosis.job.manage"]
+      : ["diagnosis.read"],
   })
   await page.clock.setFixedTime(new Date("2026-11-30T10:00:00Z"))
   await page.addInitScript(() =>
@@ -210,7 +218,7 @@ async function fixture(page: Page, ids: string[] | null, spaceType: 1 | 2 = 2) {
   return { requests, job, task }
 }
 
-async function openExecution(page: Page) {
+async function openExecution(page: Page, language = "en-US") {
   await page.goto(`/diagnose-jobs?${scope}`)
   await page
     .getByRole("row")
@@ -219,17 +227,218 @@ async function openExecution(page: Page) {
     .filter({ has: page.locator(".lucide-history") })
     .click()
   const history = page.getByRole("dialog", {
-    name: uiText("en-US", "diagnose.job.executionHistory"),
+    name: uiText(language, "diagnose.job.executionHistory"),
     exact: true,
   })
   await history.getByRole("row").filter({ hasText: "earlier-exec" }).click()
   const dialog = page.getByRole("dialog", {
-    name: uiText("en-US", "diagnose.job.task.title"),
+    name: uiText(language, "diagnose.job.task.title"),
     exact: true,
   })
   await expect(dialog.getByText("job-checkout", { exact: true })).toBeVisible()
   return dialog
 }
+
+async function runningWindow(page: Page, language: string, canManage = true) {
+  const { task } = await fixture(page, null, 2, language, canManage)
+  let requests = 0
+  let drained = false
+  const current = () => ({
+    ...task,
+    scheduled_at: "2026-11-30T09:09:32Z",
+    started_at: "2026-11-30T09:09:32Z",
+    status: drained ? "canceled" : "running",
+    cancel_requested_at: requests ? "2026-11-30T09:09:58Z" : null,
+    finished_at: drained ? finished : null,
+    stats: null,
+    judge_request_summary_state: drained ? "available" : "not_enabled",
+    judge_request_summary: drained
+      ? {
+          reserved_slots: 3,
+          response_confirmed_attempts: 3,
+          unknown_attempts: 0,
+          request_error_attempts: 0,
+          total_cap: null,
+          per_case_cap: null,
+          input_tokens: 0,
+          output_tokens: null,
+          total_tokens: null,
+          usage_known_attempts: {
+            input_tokens: 3,
+            output_tokens: 0,
+            total_tokens: 2,
+          },
+          known_token_totals: {
+            input_tokens: 0,
+            output_tokens: 0,
+            total_tokens: 7,
+          },
+        }
+      : null,
+  })
+  await page.route("**/diagnose/tasks?*", (route) =>
+    route.fulfill({ json: { code: 0, data: { items: [current()], total: 1 } } })
+  )
+  await page.route("**/diagnose/tasks/earlier-execution", (route) =>
+    route.fulfill({ json: { code: 0, data: current() } })
+  )
+  await page.route("**/diagnose/tasks/earlier-execution/cancel", (route) => {
+    expect(route.request().method()).toBe("POST")
+    requests++
+    return route.fulfill({ status: 202, json: { code: 0, data: current() } })
+  })
+  return {
+    count: () => requests,
+    finish: () => {
+      drained = true
+    },
+  }
+}
+
+for (const language of ["zh-CN", "en-US", "ja-JP"]) {
+  test(`running cancellation drains before showing stopped in history (${language})`, async ({
+    page,
+  }, info) => {
+    await page.emulateMedia({
+      colorScheme: language === "ja-JP" ? "dark" : "light",
+    })
+    const run = await runningWindow(page, language)
+    const dialog = await openExecution(page, language)
+    const text = (key: string) => uiText(language, "diagnose.job." + key)
+    const cancel = dialog.getByRole("button", {
+      name: text("task.cancel"),
+      exact: true,
+    })
+    if (language === "ja-JP")
+      await page.setViewportSize({ width: 412, height: 820 })
+    await expect(cancel).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath(`running-${language}.png`) })
+    await cancel.click()
+    await expect(
+      dialog.getByText(text("taskStatus.canceling"), { exact: true })
+    ).toBeVisible()
+    await expect(cancel).toHaveCount(0)
+    await expect(
+      page.getByText(text("task.cancelSuccess"), { exact: true })
+    ).toHaveCount(0)
+    await page.keyboard.press("Escape")
+    const history = page.getByRole("dialog", {
+      name: text("executionHistory"),
+      exact: true,
+    })
+    const row = history.getByRole("row").filter({ hasText: "earlier-exec" })
+    const stopping = row.getByText(text("taskStatus.canceling"), {
+      exact: true,
+    })
+    await stopping.scrollIntoViewIfNeeded()
+    await expect(stopping).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath(`history-${language}.png`) })
+    await row.getByRole("button").click()
+    await expect(
+      dialog.getByText(text("taskStatus.canceling"), { exact: true })
+    ).toBeVisible()
+    await page.screenshot({ path: info.outputPath(`accepted-${language}.png`) })
+    run.finish()
+    await expect(
+      dialog.getByText(text("taskStatus.canceled"), { exact: true })
+    ).toBeVisible()
+    await expect(
+      dialog.locator('[data-budget-field="reserved_slots"]')
+    ).toHaveText("3")
+    const budget = (key: string) =>
+      uiText(language, "diagnose.quick.budget." + key)
+    await expect(
+      dialog
+        .getByText(budget("input_tokens"), { exact: true })
+        .locator("..")
+        .locator("dd")
+    ).toHaveText("0")
+    await expect(
+      dialog.getByText(budget("total_tokens"), { exact: true }).locator("..")
+    ).toContainText(budget("unknown"))
+    await expect(
+      dialog.getByText(budget("total_tokens"), { exact: true }).locator("..")
+    ).toContainText("7 (2/3)")
+    await expect(dialog.getByText(budget("meaning"))).toHaveCount(0)
+    const total = dialog
+      .getByText(budget("total_tokens"), { exact: true })
+      .locator("..")
+    await total.scrollIntoViewIfNeeded()
+    await expect(total).toBeInViewport({ ratio: 1 })
+    await expect(
+      dialog.getByRole("button", { name: text("task.delete"), exact: true })
+    ).toBeInViewport({ ratio: 1 })
+    await page.screenshot({ path: info.outputPath(`stopped-${language}.png`) })
+    await page.keyboard.press("Escape")
+    await expect(row).toContainText(text("taskStatus.canceled"))
+    expect(run.count()).toBe(1)
+  })
+}
+
+test("completion wins if the task finishes before cancellation is accepted", async ({
+  page,
+}) => {
+  const run = await runningWindow(page, "en-US")
+  const dialog = await openExecution(page)
+  await page.route(
+    "**/diagnose/tasks/earlier-execution/cancel",
+    async (route) => {
+      await page.route("**/diagnose/tasks/earlier-execution", (get) =>
+        get.fulfill({
+          json: {
+            code: 0,
+            data: {
+              uuid: "earlier-execution",
+              job_uuid: "job-checkout",
+              status: "succeeded",
+              attempt: 1,
+              scheduled_at: older,
+              started_at: older,
+              finished_at: finished,
+              stats: null,
+            },
+          },
+        })
+      )
+      return route.fulfill({
+        status: 409,
+        json: { code: 4090, message: "Already complete" },
+      })
+    }
+  )
+  const text = (key: string) => uiText("en-US", "diagnose.job." + key)
+  const cancel = dialog.getByRole("button", {
+    name: text("task.cancel"),
+    exact: true,
+  })
+  await cancel.click()
+  await expect(
+    dialog.getByText(text("taskStatus.succeeded"), { exact: true })
+  ).toBeVisible()
+  await expect(cancel).toHaveCount(0)
+  await expect(
+    page.getByText(text("task.cancelSuccess"), { exact: true })
+  ).toHaveCount(0)
+  expect(run.count()).toBe(0)
+})
+
+test("an execution history reader cannot cancel a running task", async ({
+  page,
+}) => {
+  const run = await runningWindow(page, "en-US", false)
+  const dialog = await openExecution(page)
+  await expect(
+    dialog.getByText(uiText("en-US", "diagnose.job.taskStatus.running"), {
+      exact: true,
+    })
+  ).toBeVisible()
+  await expect(
+    dialog.getByRole("button", {
+      name: uiText("en-US", "diagnose.job.task.cancel"),
+    })
+  ).toHaveCount(0)
+  expect(run.count()).toBe(0)
+})
 
 test("a failed latest execution lookup retries only its row without opening job details", async ({
   page,

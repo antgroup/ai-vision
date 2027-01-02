@@ -66,7 +66,7 @@ from agentlens.domain.task_stats import (
     record_source,
 )
 from agentlens.domain.trace_source import NativeTraceSource
-from agentlens.infra.llm_judge.attempts import AttemptAuditError
+from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptStopped
 from agentlens.infra.ob.judge_request_ledger import TaskJudgeRequestLedger, logical_case_key
 from agentlens.infra.ob.tables.dataset_table import DatasetTable
 from agentlens.infra.ob.tables.diagnoser_table import DiagnoserTable
@@ -471,6 +471,12 @@ class Runner:
         self._execution_snapshot: dict | None = None
         self._native_sources: dict[str, NativeTraceSource] = {}
 
+    def _check_active(self, task) -> None:
+        if self._active_acc is not None and not self.tasks.can_continue(
+            task.uuid, self.self_uuid, task.attempt
+        ):
+            raise AttemptStopped
+
     async def run(self, task_uuid: str) -> None:
         await asyncio.to_thread(self._run_sync, task_uuid)
 
@@ -513,6 +519,7 @@ class Runner:
             self._log.warning("runner.cas_start_running_fail", task_uuid=task_uuid)
             return
         task = None
+        stopped = False
         job_space_uuid = ""
         try:
             task = self.tasks.get_by_uuid(task_uuid)
@@ -555,8 +562,12 @@ class Runner:
             else:
                 raise ValueError(f"unsupported dataset type: {dataset.type}")
 
+        except AttemptStopped:
+            stopped = True
+            self._log.info("runner.attempt_stopped", task_uuid=task_uuid)
         except Exception as e:  # noqa: BLE001
             if isinstance(e, Conflict) and str(e) == "source_writer_revoked":
+                stopped = True
                 self._log.info("runner.source_writer_revoked", task_uuid=task_uuid)
                 return
             if isinstance(e, Conflict) and str(e) == "source_busy" and task is not None:
@@ -593,6 +604,8 @@ class Runner:
             self._execution_snapshot = None
             self._native_sources = {}
             self._close_executors()
+            if stopped and task is not None:
+                self.tasks.finish_cancellation(task_uuid, self.self_uuid, task.attempt)
 
     def _close_executors(self) -> None:
         for executor in self._executor_cache.values():
@@ -802,6 +815,15 @@ class Runner:
                     )
 
                 executor.attempt_hooks_for = hooks_for
+            elif (
+                task is not None
+                and isinstance(executor, LlmMetricExecutor)
+                and self._request_ledger is not None
+            ):
+                observer = self._request_ledger.observe_window(
+                    task.uuid, self.self_uuid, task.attempt
+                )
+                executor.attempt_hooks_for = lambda trace_id, hooks=observer: hooks
             declared = executor.pre_evaluate_span_fields()
             if not isinstance(declared, tuple):
                 raise ValueError(f"diagnoser {d.uuid!r} returned invalid pre_evaluate span fields")
@@ -849,7 +871,12 @@ class Runner:
 
         plans: dict[str, dict] = {}
         identity_fields = ("trace_id", "start_time_unix_nano", "name")
+        has_pre_evaluation = any(
+            type(item["executor"]).pre_evaluate is not Executor.pre_evaluate for item in prepared
+        )
         for target_id in batch:
+            if has_pre_evaluation:
+                self._check_active(task)
             target_rows = grouped.get(str(target_id), [])
             final_results: dict[str, DiagnosisResult] = {}
             skipped_diagnosers: dict[str, str] = {}
@@ -936,6 +963,7 @@ class Runner:
             execution_snapshot=getattr(task, "execution_snapshot", None),
         )
         self._active_acc = acc
+        self._check_active(task)
         for key in ("total", "invalid", "projection_failed"):
             acc.record_source(key, 0)
         self._log.info(
@@ -1094,6 +1122,7 @@ class Runner:
         total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
 
         for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
+            self._check_active(task)
             batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
             batch_num = batch_idx // pre_evaluate_batch_size + 1
             pre_evaluate_rows = [
@@ -1245,6 +1274,7 @@ class Runner:
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
         prepared = prepared or self._prepare_executors(diagnosers)
         for value in eval_items:
+            self._check_active(task)
             target = _coerce_evaluation_target(value)
             trace = target.trace
             source_missing = target.source_missing
@@ -1305,6 +1335,7 @@ class Runner:
                 )
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
+            stopped = False
             for item, future in pending:
                 d = item["diagnoser"]
                 try:
@@ -1313,6 +1344,10 @@ class Runner:
                         full_trace_skips[d.uuid] = value
                         continue
                     result = _validate_result(value, d)
+                except AttemptStopped:
+                    # Drain the other checks for this sample before closing their shared clients.
+                    stopped = True
+                    continue
                 except Exception as exc:
                     self._log.exception(
                         "runner.executor_failed",
@@ -1322,6 +1357,9 @@ class Runner:
                     )
                     result = _failed_result(d, exc)
                 results_by_diagnoser[d.uuid] = result
+
+            if stopped:
+                raise AttemptStopped
 
             for item in prepared:
                 d = item["diagnoser"]

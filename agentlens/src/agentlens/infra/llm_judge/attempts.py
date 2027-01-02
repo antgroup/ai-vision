@@ -18,6 +18,10 @@ class AttemptAuditError(RuntimeError):
     """No durable request permission or request accounting could be established."""
 
 
+class AttemptStopped(RuntimeError):
+    """The Worker may drain existing work but cannot dispatch another request."""
+
+
 @dataclass(frozen=True)
 class TokenUsage:
     input_tokens: int | None = None

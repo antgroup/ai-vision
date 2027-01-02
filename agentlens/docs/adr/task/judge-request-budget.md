@@ -133,3 +133,59 @@ real-provider LLM validation; database-fixture skips must remain explicit in the
 
 Implemented under the user's approved single-saved-diagnoser scope. The existing schema and cap are
 reused without a migration; no Task ledger or historical snapshot is rewritten.
+
+## task-judge-request-budget@20270101-0702
+
+**Keep bounded budgets and retain uncapped window observations through cancellation**
+
+```yaml
+record_id: task/judge-request-budget@20270101-0702
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2027-01-01T07:02+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/judge-request-budget@20261028-1611
+related_records:
+  - task/attempt-ownership@20270101-0702
+  - llm-judge/request-attempt-hooks@20261021-0500
+  - task/execution-snapshot@20261103-1505
+affected_objects:
+  - task-runner
+  - llm-judge
+  - diagnosis-record
+  - task-stats
+canonical_doc: docs/api.md
+```
+
+### Background
+
+Stopping a window can lose the last known token observation, including an explicit zero. Missing provider usage must stay unknown.
+
+### Decision
+
+- Keep schema 1 and the 30 total / 3 per case limits for trusted Core and single saved diagnoser policies. Keep the fixed 1–10 selected traces, definition and model restrictions. Use task, trace, diagnoser and frozen definition digest for the logical case across attempts. Refusal before the first reservation skips the check. Refusal after prior attempts fails the check.
+- Verify owner, attempt, frozen policy, revision and absence of cancellation when reserving. Check cancellation again before dispatch. Retain conservative reservations on rejected dispatch or uncertain outcomes. Preserve immutable bounded observations and reject conflicting completion.
+- Window requests with no cap use schema 2 in the same nullable field, with no synthetic budget. Check current ownership and absence of cancellation under the task row lock. Store only outstanding ticket IDs and aggregate response, error, known-count and token counters. Remove a ticket on finish so a second response cannot double count it. Never store prompts or credentials.
+- Use fresh short transactions, commit before transport, record each attempt including retries and allow a late response to settle after rescue. Never repeat a call to repair accounting. Keep incomplete totals null, publish known subtotals and coverage, and preserve explicit zero. Model accounting cannot change task status or quality scores.
+
+### Unchanged
+
+Trials, model validation, historical ledgers and rule-only runs retain their contracts. No additional call is issued to measure use.
+
+### Impact and risks
+
+Unresolved tickets count as unknown. Old readers cannot display schema 2. A window adds two short transactions per model attempt.
+
+### Alternatives
+
+Counting saved records loses filtered responses. Applying the fixed-input cap would prematurely stop a long window.
+
+### Validation
+
+Verify a completed 100-call control, a blocked third request returning 200, 429 or 503, late settlement, missing usage, zeros, idempotency and unchanged bounded limits.
+
+### Implementation notes
+
+Deploy readers and Workers together. No raw ledger is exposed by the API.

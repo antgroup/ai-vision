@@ -1519,6 +1519,7 @@
         "disabled": "無効"
       },
       "taskStatus": {
+        "canceling": "キャンセル中",
         "pending": "待機中",
         "dispatched": "割り当て済み",
         "running": "実行中",
@@ -2048,6 +2049,7 @@
       "permissionLost": "このチェックにアクセスできません。権限またはご本人の紐付けが変更されたため、以前の結果をクリアしました。",
       "budget": {
         "title": "モデルリクエストの観測状況",
+        "attempts": "リクエスト数",
         "reserved_slots": "予約済みの枠",
         "response_confirmed_attempts": "応答確認済み",
         "unknown_attempts": "応答未確認",
