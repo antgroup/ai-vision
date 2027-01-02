@@ -179,6 +179,14 @@ function GuideSession({
     active || offer || (!!storageKey && location.pathname === "/dashboard")
   const step = progress?.step ?? "connect"
   const demo = progress?.demo
+  const investigationTrace =
+    active && demo?.comparisonTraceId && isOnboardingDemoAgent(currentAgent)
+      ? step === "investigateA"
+        ? demo.comparisonTraceId
+        : step === "investigateB"
+          ? demo.traceId
+          : undefined
+      : undefined
   const [demoOfferScope, setDemoOfferScope] = useState<string | null>(null)
   const demoOpen = !!identityScope && demoOfferScope === identityScope
   if (demoOfferScope && !demoOpen) setDemoOfferScope(null)
@@ -271,6 +279,22 @@ function GuideSession({
     params.set("demo_assistant", "cost")
     params.set("demo_scene", nextDemoScene("assistant"))
     update({ step: "assistantTotals", status: "active", demo: demoState })
+    navigate(`/trace?${params}`)
+  }
+  const openExerciseTrace = (
+    next: "investigateB" | "investigateA" | "enhanced"
+  ) => {
+    if (!demo?.comparisonTraceId) return
+    const params = new URLSearchParams(
+      guideRoute("/trace", location.search).split("?")[1]
+    )
+    params.set("source_system", "signoz")
+    params.set("demo_scene", nextDemoScene(next))
+    params.set(
+      "traceId",
+      next === "investigateA" ? demo.comparisonTraceId : demo.traceId
+    )
+    move(next)
     navigate(`/trace?${params}`)
   }
   const openDemoSubagent = (
@@ -379,6 +403,10 @@ function GuideSession({
       !restart &&
       (progress?.status === "paused" || progress?.status === "active")
     let next: GuideStep = resume ? step : "connect"
+    if (resume && (next === "investigateA" || next === "investigateB")) {
+      openExerciseTrace(next)
+      return
+    }
     if (resume && demo?.comparisonTraceId && next.startsWith("compare")) {
       move(next)
       const params = new URLSearchParams(
@@ -736,7 +764,12 @@ function GuideSession({
     ) {
       // The demo Trace always has MCP evidence. The drawer can report ready
       // before the enhanced summary is measurable, especially on replay.
-      next = demo ? "enhanced" : "check"
+      next =
+        demo?.comparisonTraceId && isOnboardingDemoAgent(currentAgent)
+          ? "investigateB"
+          : demo
+            ? "enhanced"
+            : "check"
     }
     if (step === "enhanced" && targetDetail && mcpSpan) next = "enhancedCall"
     if (step === "enhancedCall" && targetDetail && mcpSummary) next = "enhanced"
@@ -812,8 +845,10 @@ function GuideSession({
       next = "call"
     if (step === "call" && detail?.dataset.guideSelected) next = "inspect"
     if (
-      ["check", "inspect", "enhanced", "enhancedCall"].includes(step) &&
-      diagnosis
+      diagnosis &&
+      (["check", "inspect", "enhanced", "enhancedCall"].includes(step) ||
+        (step === "investigateB" &&
+          diagnosis.dataset.guideTrace === demo?.traceId))
     )
       next = "chooseDiagnoser"
     if (step === "chooseDiagnoser" && ruleSelected) next = "run"
@@ -871,6 +906,7 @@ function GuideSession({
     demoInRawMode,
     demoEvidence,
     demo,
+    currentAgent,
     progress,
     setup,
     verification,
@@ -887,6 +923,10 @@ function GuideSession({
     traces: demo
       ? `[data-product-guide="trace-row"][data-guide-trace="${demo.traceId}"]`
       : '[data-product-guide="trace-row"]',
+    investigateB:
+      '[data-testid="native-trace-detail"] [data-testid="trace-assistant-open"]',
+    investigateA:
+      '[data-testid="native-trace-detail"] [data-testid="trace-assistant-open"]',
     enhanced: '[data-product-guide="mcp-summary"]',
     enhancedCall: '[data-product-guide="mcp-span"]',
     mcpConfig: '[data-product-guide="mcp-config-open"]',
@@ -1003,6 +1043,51 @@ function GuideSession({
   if (step === "traces" && detail && !targetDetail) {
     message = "demoOtherTrace"
     target = detail
+  }
+  if (investigationTrace && detail?.dataset.guideTrace === investigationTrace) {
+    const panel = detail.querySelector<HTMLElement>(
+      '[data-testid="trace-assistant"]'
+    )
+    const answer = panel?.dataset.guideState === "answered"
+    const citation = panel?.dataset.guideEvidence
+    const opened = detail.querySelector<HTMLElement>(
+      '[data-testid="native-span-detail"]'
+    )
+    const starter = panel?.querySelector<HTMLElement>(
+      '[data-testid="ask-errors"]'
+    )
+    if (detail.dataset.guideState !== "ready") {
+      message =
+        detail.dataset.guideState === "error" ? "detailError" : "loading"
+      target = detail
+    } else if (
+      answer &&
+      citation &&
+      opened?.dataset.spanId === citation &&
+      detail.dataset.guideSelected === citation
+    ) {
+      message = step === "investigateB" ? "inspectTool" : "repeatInProject"
+      target = opened
+      action = step === "investigateB" ? "switchTrace" : "ownProject"
+    } else if (panel && panel.getBoundingClientRect().width) {
+      target = starter ?? panel.querySelector("textarea") ?? panel
+      message = "askTool"
+      if (answer && citation) {
+        message = "openCitation"
+        target =
+          lastVisible(
+            `[data-testid="trace-assistant"] [data-testid="trace-evidence"][data-span-id="${CSS.escape(citation)}"]`
+          ) ?? panel
+      } else if (answer) {
+        message = step === "investigateB" ? "checkOther" : "repeatInProject"
+        target = panel.querySelector('[role="log"]') ?? panel
+        action = step === "investigateB" ? "switchTrace" : "ownProject"
+      }
+    }
+  } else if (investigationTrace) {
+    message = "returnToFlow"
+    target = detail
+    action = "return"
   }
   if ((step === "enhanced" || step === "enhancedCall") && demoInRawMode) {
     message = "enhancedMode"
@@ -1448,6 +1533,11 @@ function GuideSession({
     if (action === "openReleaseReview" && demo) openDemoSubagent(demo)
     if (action === "openTraceAssistant" && demo) openDemoAssistant(demo)
     if (action === "openUnknownUsage" && demo) openDemoUnknownUsage(demo)
+    if (action === "switchTrace") openExerciseTrace("investigateA")
+    if (action === "ownProject" && currentSpace) {
+      update({ ...progress, step, status: "completed" })
+      navigate(`/access?spaceId=${encodeURIComponent(currentSpace.id)}`)
+    }
     if (action === "viewTraces") {
       move("traces")
       navigate(guideRoute("/trace", location.search))
@@ -1506,6 +1596,7 @@ function GuideSession({
         canBrowse,
         canStartDemo,
         isDemoAgent: isOnboardingDemoAgent(currentAgent),
+        investigationTrace,
         start: () => void start(),
         restart: () => void start(true),
         browse: () => void browse(),
@@ -1607,6 +1698,7 @@ function GuideSession({
             growthAction: t("traceAssistant.costQA.askByGrowth"),
             savingsAction: t("traceAssistant.costQA.askSavings"),
             currentAction: t("traceAssistant.costQA.askTotal"),
+            question: t("productGuide.toolQuestion"),
           })}
           title={t("productGuide.title")}
           phase={
@@ -1615,7 +1707,8 @@ function GuideSession({
                   `productGuide.phases.${
                     step === "qualityBoard"
                       ? "quality"
-                      : assistantSteps.includes(
+                      : investigationTrace ||
+                          assistantSteps.includes(
                             step as (typeof assistantSteps)[number]
                           )
                         ? "assistant"
@@ -1651,11 +1744,31 @@ function GuideSession({
               : undefined
           }
           pauseLabel={t("productGuide.pause")}
-          skipLabel={t("productGuide.skip")}
+          skipLabel={
+            investigationTrace
+              ? t(
+                  action === "ownProject"
+                    ? "productGuide.continueGuide"
+                    : "productGuide.skipExercise"
+                )
+              : t("productGuide.skip")
+          }
           skipDisabled={savingChoice}
           closeLabel={t("common.close")}
           onPause={pause}
-          onSkip={() => void skip()}
+          onSkip={() => {
+            if (!investigationTrace) return void skip()
+            if (step === "investigateA" || !targetDetail || !detail) {
+              openExerciseTrace("enhanced")
+              return
+            }
+            detail
+              .querySelector<HTMLElement>(
+                '[data-testid="trace-assistant-open"][aria-expanded="true"]'
+              )
+              ?.click()
+            move("enhanced")
+          }}
           actionLabel={action ? t(`productGuide.actions.${action}`) : null}
           onAction={onAction}
           secondaryActionLabel={

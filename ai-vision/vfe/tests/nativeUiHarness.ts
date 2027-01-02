@@ -41,6 +41,9 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
     },
     "@/i18n": { isChineseLocale: () => false },
     "@/hooks/use-mobile": { useIsMobile: () => false },
+    "@/components/product-guide/useProductGuide": {
+      useProductGuide: () => null,
+    },
     "@tanstack/react-query": {
       useQueryClient: () => ({
         getQueryData: () => undefined,

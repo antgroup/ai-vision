@@ -36,6 +36,7 @@ export function QuestionStarters({
   promptFor,
   choose,
   empty,
+  showPrompt,
 }: {
   scope: Scope
   suggestions: Topic[]
@@ -43,6 +44,7 @@ export function QuestionStarters({
   promptFor: (topic: Topic) => string
   choose: (question: string, topic?: Topic) => void
   empty: boolean
+  showPrompt?: boolean
 }) {
   const { t } = useTranslation()
   const [expanded, setExpanded] = useState(false)
@@ -93,8 +95,9 @@ export function QuestionStarters({
                       className="size-4 shrink-0 text-chart-1"
                     />
                     <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
-                      {scope !== "spans" &&
-                      ["errors", "latency", "tokens"].includes(topic)
+                      {showPrompt ||
+                      (scope !== "spans" &&
+                        ["errors", "latency", "tokens"].includes(topic))
                         ? question
                         : t("traceAssistant.starters." + label)}
                     </span>
