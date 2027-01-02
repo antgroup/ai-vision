@@ -12,7 +12,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from datetime import date
 from typing import Any
 
@@ -143,6 +143,26 @@ class SignozObClient:
             visible_sql=sql if log_sql else None,
             preserve_attribute_types=preserve_attribute_types,
         )
+
+    def query_batches(
+        self, sql: str, *, parameters: dict[str, Any], batch_size: int
+    ) -> Iterator[list[dict[str, Any]]]:
+        """Stream a single statement through a server-side cursor.
+
+        Use yield_per on the connection so PyMySQL does not buffer the entire
+        result before the first partition is read.
+        """
+        self._log.info("signoz.query", sql=sql)
+        try:
+            with self._engine.connect() as conn:
+                conn = conn.execution_options(yield_per=batch_size)
+                with conn.execute(text(sql), parameters) as result:
+                    for batch in result.mappings().partitions(batch_size):
+                        yield [flatten_signoz_row(row) for row in batch]
+        except DBAPIError as exc:
+            raise SignozQueryError(str(exc.orig)) from exc
+        except SQLAlchemyError as exc:
+            raise SignozQueryError(str(exc)) from exc
 
     def query_select(
         self,
