@@ -170,6 +170,7 @@ def test_feedback_collision_uses_one_winner_before_filter_detail_and_post(
     ("older", "newer", "expected"),
     [
         (None, None, "falsePositive"),
+        ("²" * 18, None, "falsePositive"),
         ("2026-07-01T11:00:00+08:00", "2026-07-01T03:00:00Z", "falsePositive"),
         ("2026-07-01T03:00:00Z", "1800000000000", "cannotJudge"),
         ("1800000000000000000", "1800000000000000001", "cannotJudge"),

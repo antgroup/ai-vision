@@ -491,11 +491,19 @@ def _normalize_exp_ver_ids(values: list[str] | None) -> list[str]:
 
 def _revision_time(value: Any) -> int | float:
     """Use domain units and zones without rounding nanosecond epochs to microseconds."""
-    text = str(value).strip()
-    if text.isdigit() and 18 <= len(text) <= 19:
-        return int(text)
+    if isinstance(value, str):
+        text = value.strip()
+        if 18 <= len(text) <= 19 and text.isascii() and text.isdecimal():
+            value = int(text)
+    if isinstance(value, int) and 10**17 <= value < 10**19:
+        return value
     instant = normalize_record_datetime(value)
-    return round(instant.timestamp() * 1_000_000) * 1000 if instant else float("-inf")
+    if instant is not None:
+        try:
+            return round(instant.timestamp() * 1_000_000) * 1000
+        except (OverflowError, OSError, ValueError):
+            pass
+    return float("-inf")
 
 
 def _feedback_key(row: dict[str, Any]) -> tuple:

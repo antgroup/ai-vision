@@ -763,7 +763,11 @@ def test_query_record_list_filters_review_status_after_latest_version_wins():
     assert [item.uuid for item in items] == ["r-pending"]
 
 
-def test_query_record_list_sorts_mixed_timezone_target_created_at_values():
+@pytest.mark.parametrize(("hour_utc", "first_uuid"), [(1, "r-utc"), (2, "r-naive"), (3, "r-naive")])
+def test_query_record_list_sorts_mixed_timezone_target_created_at_values(hour_utc, first_uuid):
+    # The offset-aware row is at 02:00 UTC. Encode the other instant as the
+    # server's local wall time. Equal instants must fall back to UUID order.
+    local = datetime(2026, 8, 13, hour_utc, tzinfo=UTC).astimezone().replace(tzinfo=None)
     rows = [
         {
             "attributes.uuid": "r-utc",
@@ -794,7 +798,7 @@ def test_query_record_list_sorts_mixed_timezone_target_created_at_values():
             "attributes.summary": "naive",
             "attributes.attempt": 1,
             "attributes.diagnosed_at": "2026-08-13T10:00:00",
-            "attributes.target_created_at": "2026-08-13T11:00:00",
+            "attributes.target_created_at": local.isoformat(),
             "period": "2026-08-13 10:06:00",
         },
     ]
@@ -811,7 +815,8 @@ def test_query_record_list_sorts_mixed_timezone_target_created_at_values():
     )
 
     assert total == 2
-    assert [item.uuid for item in items] == ["r-naive", "r-utc"]
+    assert {item.uuid for item in items} == {"r-naive", "r-utc"}
+    assert items[0].uuid == first_uuid
 
 
 def test_query_record_list_tolerates_unrepresentable_sort_timestamps():

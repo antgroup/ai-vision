@@ -46,7 +46,8 @@ def _span(seq, *, org="org", outside=False):
         space,
         f"{n:032x}",
         f"{seq:016x}",
-        1_800_000_000_000_000_000 + seq,
+        # Exact Task reads must also keep a legacy row lacking a write time.
+        None if seq == _RECORDS else 1_800_000_000_000_000_000 + seq,
         json.dumps(attributes),
     )
 
@@ -89,7 +90,7 @@ def scale_records(engine, app, monkeypatch):
             assert (
                 conn.exec_driver_sql("SELECT COUNT(*) FROM scale_records").scalar_one() == 100_002
             )
-        yield
+        yield insert
     finally:
         with engine.begin() as conn:
             conn.exec_driver_sql("DROP TABLE scale_records")
@@ -98,7 +99,7 @@ def scale_records(engine, app, monkeypatch):
 @pytest.mark.skipif(
     os.getenv("AGENTLENS_RUN_SCALE") != "1", reason="opt in to a full 100k-row walk"
 )
-def test_complete_cross_job_pages(client, scale_records):
+def test_complete_cross_job_pages(client, engine, scale_records):
     def page(**options):
         response = client.get(
             "/api/v1/diagnosis-records",
@@ -136,3 +137,20 @@ def test_complete_cross_job_pages(client, scale_records):
         f"{len(times)} pages, first {times[0]:.3f}s, last {times[-1]:.3f}s, "
         f"median {median(times):.3f}s, maximum {max(times):.3f}s"
     )
+
+    # Now make the top write of R001 span more than two 2,048-row fetches.
+    # The only later review is in the middle, not at either physical extreme.
+    org, space, trace, _, stamp, raw = _span(_RECORDS + 1)
+    peers = []
+    for index in range(4097):
+        state = "falsePositive" if index == 2048 else "confirmed"
+        instant = "2026-07-01T12:16:00Z" if index == 2048 else "2026-07-01T18:00:00+05:45"
+        attrs = dict(json.loads(raw), review_status=state, reviewed_at=instant)
+        peers.append((org, space, trace, f"{200000 + index:016x}", stamp, json.dumps(attrs)))
+    with engine.begin() as conn:
+        for start in range(0, len(peers), 500):
+            conn.exec_driver_sql(scale_records, peers[start : start + 500])
+    rows, total = page(review_status="falsePositive")
+    assert (total, [row["uuid"] for row in rows]) == (1, ["R001"])
+    rows, total = page(review_status="confirmed", sort_by="uuid", sort_order="asc")
+    assert (total, rows[0]["uuid"]) == (39_999, "R002")
