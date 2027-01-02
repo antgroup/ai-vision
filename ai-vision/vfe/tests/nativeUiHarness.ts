@@ -97,6 +97,7 @@ export function nativeUiHarness(boundaries: Record<string, unknown> = {}) {
       TraceAssistantButton: "TraceAssistantButton",
       TraceAssistant: "TraceAssistant",
     },
+    "./ArchitectureInsights": { ArchitectureInsights: "ArchitectureInsights" },
     "@/components/diagnose/TraceDiagnosisDialog": {
       TraceDiagnosisDialog: "TraceDiagnosisDialog",
     },

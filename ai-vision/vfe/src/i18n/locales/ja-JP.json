@@ -6941,6 +6941,23 @@
     "callList_one": "呼び出し一覧（{{count}}）",
     "callList_other": "呼び出し一覧（{{count}}）"
   },
+  "architectureInsights": {
+    "title": "構成分析",
+    "limit": "構成分析には 3〜5 件のトレースを選択してください",
+    "coverage": "{{loaded}}/{{total}} 件のトレースを読み込みました",
+    "baseline": "比較基準",
+    "chooseBaseline": "基準のトレースを読み込めません。別のトレースを選択してください。",
+    "sceneMismatch": "同じシナリオのトレースを選択してください。",
+    "empty": "MCP 呼び出しはありません。",
+    "path": "MCP サービスとツール",
+    "total": "合計回数",
+    "unavailable": "取得不可",
+    "newService": "サービス追加",
+    "newTool": "ツール追加",
+    "missingService": "サービスなし",
+    "missingTool": "ツールなし",
+    "source": "トレース {{letter}} の {{path}}（{{calls}} 回）"
+  },
   "traceCompare": {
     "compare": "比較",
     "needTwoTraces": "2件のトレースを選択すると比較できます",
