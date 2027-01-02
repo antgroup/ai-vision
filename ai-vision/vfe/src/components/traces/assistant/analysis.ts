@@ -1,6 +1,7 @@
 import { z } from "zod"
 import type { EvidenceRow } from "./evidence"
 import { groupRows, type GroupKind } from "./grouping.ts"
+import { toolFailureRuns, type ToolFailureRun } from "./toolRuns.ts"
 
 export type { GroupKind }
 
@@ -168,6 +169,7 @@ const groupMetrics = z.object({
 export type GroupStats = z.infer<typeof groupMetrics> & {
   kind: GroupKind
   label: string
+  runs?: ToolFailureRun[]
 }
 export type Analysis = Awaited<ReturnType<typeof analyze>>
 export type CallMetrics = z.infer<typeof metrics>
@@ -205,10 +207,12 @@ export async function analyze(rows: EvidenceRow[], signal: AbortSignal) {
     if (response.truncated || response.data.length !== labels.length + 1)
       throw new Error("Incomplete AVA group analysis")
     const { p50Ms, ...stats } = results.parse(response.data[0])
+    const failures = toolFailureRuns(rows)
     const groups: GroupStats[] = labels.map((label, index) => {
       const group = groupMetrics.parse(response.data[index + 1])
       if (overlap[index]) group.tokenSum = null
-      return { ...label, ...group }
+      const runs = label.kind === "tool" ? failures.get(label.label) : undefined
+      return runs ? { ...label, ...group, runs } : { ...label, ...group }
     })
     const field = (name: string, metric: string) => {
       const value = profile?.models[0]?.columns.find((c) => c.name === name)

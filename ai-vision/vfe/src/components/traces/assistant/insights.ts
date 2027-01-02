@@ -30,11 +30,19 @@ const groupRequest =
   /\b(?:by|each|per)\s+(?:tool|model|llm|mcp|skill|media)|\b(?:grouped|breakdown|break down|repeatedly|keep failing|repeated failures)\b|按\s*(工具|模型|技能|媒体|附件|MCP|Skill)|分组|分别|各个?|重复|反复|別|ごと|グループ|繰り返/i
 const errorRate =
   /\b(?:failure|error|exception)[\s-]+rates?\b|(?:失败|错误|报错|出错|异常|失敗|エラー|例外)\s*率/i
+const consecutive =
+  /\b(?:consecutive(?:ly)?|in a row|back[- ]to[- ]back)\b|连续|接连|連続/i
 
 // Explicit record references, filters and ordinary top-call rankings retain
 // their existing semantics. Only grouped requests aggregate across labels.
 export function insightFor(question: string): Insight | undefined {
   if (requestedRefs(question).size) return
+  if (
+    byKind.tool.test(question) &&
+    consecutive.test(question) &&
+    errorTerms.test(question)
+  )
+    return "tool-errors"
   if (
     /data (?:quality|coverage)|missing (?:measurements|fields)|数据质量|数据覆盖|哪些指标缺失|データの網羅率|未計測の項目/i.test(
       question
@@ -123,14 +131,16 @@ export function insightAnswer(
   if (scope !== "spans")
     return { ...base, text: t("traceAssistant.callScope"), supported: false }
   const [kind, sort] = id.split("-") as [GroupKind, Sort]
+  const onlyRuns =
+    kind === "tool" && sort === "errors" && consecutive.test(question)
   const groups = stats.groups
-    .filter((g) => g.kind === kind)
+    .filter((g) => g.kind === kind && (!onlyRuns || g.runs?.length))
     .sort((a, b) => groupScore(b, sort) - groupScore(a, sort))
   const dimension = t(key + "kind." + kind)
   if (!groups.length)
     return {
       ...base,
-      text: t(key + "noGroups", { dimension }),
+      text: onlyRuns ? t(key + "noRuns") : t(key + "noGroups", { dimension }),
       supported: false,
     }
   const selected = groups.slice(0, 5)
