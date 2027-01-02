@@ -380,7 +380,12 @@ def test_failed_export_successful_flush_replays_unconfirmed_batch(world, monkeyp
     def lose_before_retry(_seconds):
         raise WorkerLost()
 
-    world.writer = HttpAntcollectorClient("http://localhost/unused", span_exporter=DropFirstBatch())
+    # 数据库 CI 默认禁用 SDK。只在构造本地测试导出器时启用，其他组件仍沿用原环境。
+    with monkeypatch.context() as local:
+        local.delenv("OTEL_SDK_DISABLED", raising=False)
+        world.writer = HttpAntcollectorClient(
+            "http://localhost/unused", span_exporter=DropFirstBatch()
+        )
     try:
         world.interrupt = 11
         with monkeypatch.context() as patch:
