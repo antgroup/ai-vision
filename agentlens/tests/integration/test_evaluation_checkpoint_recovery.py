@@ -2,6 +2,7 @@
 
 import json
 import multiprocessing
+import os
 import signal
 import time
 from dataclasses import replace
@@ -47,6 +48,9 @@ def _stores(db, writer):
 def _worker(url, endpoint, task_id, owner, stop, pipe):
     # Spawned with no inherited sessions or exporter threads. Record actual
     # executor invocations independently of the Worker's own statistics.
+    # The database test launcher disables application telemetry. Only this
+    # spawned Worker needs a real SDK for the test's loopback collector.
+    os.environ.pop("OTEL_SDK_DISABLED", None)
     db = make_engine(url)
     writer = HttpAntcollectorClient(endpoint)
     traces, records = _stores(db, writer)
