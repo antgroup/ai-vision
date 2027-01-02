@@ -298,11 +298,11 @@ Worker 收到 `POST /internal/execute` 后：
    - 以 `name=diagnosis_record` 将选中明细连同 attempt 异步写入 SigNoz；Task msg 使用
      `saved_records=<N>` 表示已入队数量
 
-7. 全程在内存累计嵌套 stats，不周期写入 OB。Task 不支持断点续跑；被 RescueLoop 救援后新 attempt
-   从头执行，旧 attempt 不被主动中止。FAILED Task 不自动重试
+7. 在内存累计嵌套 stats。符合续跑条件的 Task 每完成 10 条输入单独保存检查点。
+   新 attempt 验证后复用进度，无检查点时从头执行。FAILED Task 不自动重试
 
-8. RUNNING Task 不接受取消。Runner 启动后不再读取 Task 控制状态；Rescue 后旧 attempt 可以自然
-   跑完并继续写 DiagnosisRecord
+8. RUNNING Task 不接受取消。Rescue 不主动中止旧 attempt，旧进程仍可能写入明细，
+   但不能提交检查点、申请新的有界 Judge 请求或覆盖终态
 
 9. CAS: RUNNING → SUCCEEDED（或 FAILED），同一条 UPDATE 写入完整 OB Stats。只有 worker/attempt/status
    fence 成功的 attempt 才上报全局终态 TaskStats。
@@ -310,6 +310,41 @@ Worker 收到 `POST /internal/execute` 后：
 
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。
+
+### 确定性规则续跑
+
+具备执行快照、无 Selector、仅运行内置规则或其副本且使用默认预评估的 Task，在每完成
+10 个输入后尝试保存一次进度。计数包含跳过和没有保存明细的输入。Python 规则、LLM、
+自定义预评估和旧版无快照任务沿用原有执行路径。该机制不提供外部调用的恰好一次保证。
+
+1. 首次运行和接管时按批预读全部候选 Span。将有序 Trace ID、轻量行、完整 Span 内容、
+   原生来源、任务与作业标识、调度时间和执行快照绑定到同一摘要。每批执行前再次校验内容。
+   这会增加一次全量读取，恢复时不会再次执行已确认批次的规则。
+2. 每批等待本次保存的记录完成 flush，并从同一任务、作业和 attempt 确认可见性。
+   零条记录也能保存进度。随后用短事务锁定任务，核对 RUNNING、Worker、attempt、
+   执行快照和上一检查点，追加一批。失去所有权的 Worker 放弃提交。
+3. 接管时验证摘要和每批记录的逻辑标识。输入变更、格式不兼容、历史记录已过期或无法
+   确认可见性时按失败处理。100 条输入在第 67 条后中断，接管者复用 1–60，从 61 开始。
+   未确认的尾批可能产生重复物理记录，仍按逻辑 UUID、attempt 和 period 选择。
+4. 私有列 `agentlens_task.evaluation_checkpoint` 包含版本、摘要、批次来源、计数和有界检查样例，
+   不保存 Span 正文。恢复为 PENDING 时保留，写入终态、耗尽重试次数或清理关联任务来源时清除。
+   任务删除时一并删除。明细保留期、最大尝试次数和终态统计的发布条件不变。
+
+接管时每轮最多校验 10 个已提交批次，只合并同一 attempt 的记录查询。SQL 每次最多查询
+100 个记录 ID，返回结果仍按原始批次分别核对数量和摘要。已保存全部批次但尚未发布终态时，
+后继 Worker 只需校验并发布，不再执行规则。
+
+按 README 配置一次性空测试库后，在 `agentlens` 目录运行以下测试。测试启动本地
+OTLP/HTTP 接收端，在第 67 条导出后和终态发布前分别强制结束子进程。为覆盖第二次接管，
+测试将尝试上限设为 3，生产默认上限不变。
+
+```bash
+.venv/bin/pytest -q tests/unit/kernel/worker/test_evaluation_checkpoint.py \
+  tests/integration/test_evaluation_checkpoint_recovery.py
+```
+
+升级前排空旧 Worker，先应用迁移 015 再启动新版本。现有行的检查点默认为 NULL。
+回滚前也要排空在途任务，降级会移除未完成任务的恢复点。
 
 ### 手动触发流程
 

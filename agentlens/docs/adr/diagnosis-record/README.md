@@ -51,9 +51,11 @@ Trace 级诊断记录、保存策略与查询。本文件维护对象范围；�
 | Task Runner → Diagnosis Record | [task-runner/execution-pipeline@20260823-1933](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-1933) | Runner 统一收口 DiagnosisResult 与记录生命周期 |
 | Task Runner → Diagnosis Record | [task-runner/execution-pipeline@20260902-1729](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260902-1729) | Runner 独立汇流诊断结果与局部跳过 |
 | Task Runner → Diagnosis Record | [task-runner/execution-pipeline@20261009-1800](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20261009-1800) | 从 Task 快照执行并维持结果、跳过与终态汇流 |
+| Task Runner → Diagnosis Record | [task-runner/execution-pipeline@20270101-0647](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20270101-0647) | Resume verified deterministic rule batches |
 | Task Runner → Diagnosis Record | [task-runner/execution-result@20260823-0234](../task-runner/execution-result.md#task-runner-execution-result20260823-0234) | 终态 CAS 成功后才发布权威执行结果 |
 | Task → Diagnosis Record | [task/attempt-ownership@20260823-0234](../task/attempt-ownership.md#task-attempt-ownership20260823-0234) | 以 worker、attempt 和状态 fence 决定终态所有权 |
 | Task → Diagnosis Record | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
+| Task → Diagnosis Record | [task/attempt-ownership@20270101-0647](../task/attempt-ownership.md#task-attempt-ownership20270101-0647) | Fence recovery points and terminal results by attempt |
 | Task → Diagnosis Record | [task/execution-snapshot@20261010-0350](../task/execution-snapshot.md#task-execution-snapshot20261010-0350) | ABI1.4 专项冻结；安全历史读取与全 pool 物理发布门禁 |
 | Task → Diagnosis Record | [task/execution-snapshot@20261028-1611](../task/execution-snapshot.md#task-execution-snapshot20261028-1611) | Freeze one saved check for an authorized Trace selection |
 | Trace Retrieval → Diagnosis Record | [trace-retrieval/detail-replay@20260823-0234](../trace-retrieval/detail-replay.md#trace-retrieval-detail-replay20260823-0234) | 通过注入的查询源回放托管数仓轨迹 |
