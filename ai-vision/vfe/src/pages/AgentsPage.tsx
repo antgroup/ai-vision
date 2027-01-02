@@ -4,10 +4,11 @@ import {
   type CSSProperties,
   useCallback,
   useEffect,
+  useEffectEvent,
   useRef,
   useState,
 } from "react"
-import { useNavigate, useSearchParams } from "react-router-dom"
+import { useLocation, useNavigate, useSearchParams } from "react-router-dom"
 import { useTranslation } from "react-i18next"
 import type { TFunction } from "i18next"
 import { useMutation, useQueryClient } from "@tanstack/react-query"
@@ -1028,6 +1029,25 @@ function AgentMarketContent({
     }
   }
 
+  const location = useLocation()
+  const codexTrigger = useRef<HTMLButtonElement>(null)
+  // Consume only the in-app preview action. Reopening the page must not
+  // reopen the wizard or carry over the simulated capture settings.
+  const openCodex = useEffectEvent(() => {
+    const agent = agentTypes.find((item) => item.agent_product === "Codex")
+    if (agent && codexTrigger.current)
+      onViewGuide(marketGuide(agent), codexTrigger.current)
+    else toast.error(t("productGuide.pilot.setupUnavailable"))
+  })
+  useEffect(() => {
+    if (isLoading || location.state?.pilotPreview !== "codex") return
+    navigate(location.pathname + location.search + location.hash, {
+      replace: true,
+      state: null,
+    })
+    openCodex()
+  }, [isLoading, location, navigate])
+
   const renderMarketCard = (
     agentType: AgentTypeData,
     gradientStyle: CSSProperties,
@@ -1116,6 +1136,13 @@ function AgentMarketContent({
             variant="outline"
             size="sm"
             className="mt-auto w-full bg-background font-normal"
+            ref={
+              primary.product === "Codex" &&
+              isConfigGuideV2(primary.configGuide) &&
+              primary.configGuide.pilot?.agent_id === "codex"
+                ? codexTrigger
+                : undefined
+            }
             aria-haspopup="dialog"
             onClick={(event) =>
               onViewGuide(

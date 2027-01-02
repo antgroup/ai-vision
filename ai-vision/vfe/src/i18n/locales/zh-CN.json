@@ -7830,6 +7830,21 @@
     }
   },
   "productGuide": {
+    "pilot": {
+      "preview": "预览 Codex 采集",
+      "title": "Codex 内容采集预览",
+      "simulated": "模拟任务，使用占位凭据。预览不会读取本地会话或更改设置。",
+      "question": "提问",
+      "prompt": "这个项目的版本号是多少？",
+      "arguments": "工具参数",
+      "result": "工具结果",
+      "answer": "回答",
+      "reply": "当前版本是 {{version}}。",
+      "verify": "在向导中确认设置，运行新任务并查看轨迹正文。预览无法验证接入或补回历史内容。",
+      "setupUnavailable": "此空间暂时无法打开 Codex 接入向导。",
+      "setup": "打开接入向导",
+      "unavailable": "无法生成示例配置。"
+    },
     "demo": {
       "entry": "用示例体验",
       "headerEntry": "演示示例",

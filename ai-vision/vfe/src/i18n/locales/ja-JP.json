@@ -7844,6 +7844,21 @@
     }
   },
   "productGuide": {
+    "pilot": {
+      "preview": "Codex の収集例",
+      "title": "Codex の本文収集プレビュー",
+      "simulated": "仮の認証情報を使った模擬タスクです。ローカルセッションの読み取りや設定変更は行いません。",
+      "question": "質問",
+      "prompt": "このプロジェクトのバージョンは？",
+      "arguments": "ツール引数",
+      "result": "実行結果",
+      "answer": "回答",
+      "reply": "現在のバージョンは {{version}} です。",
+      "verify": "設定を確認し、新しいタスクのトレースで本文を確認してください。プレビューでは接続の検証や過去の本文の復元はできません。",
+      "setupUnavailable": "このスペースでは Codex の接続ガイドを開けません。",
+      "setup": "接続ガイドを開く",
+      "unavailable": "設定例を生成できません。"
+    },
     "demo": {
       "entry": "サンプルで試す",
       "headerEntry": "デモサンプル",

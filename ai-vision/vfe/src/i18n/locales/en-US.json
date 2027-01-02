@@ -7844,6 +7844,21 @@
     }
   },
   "productGuide": {
+    "pilot": {
+      "preview": "Preview Codex capture",
+      "title": "Codex content capture",
+      "simulated": "Simulated task with placeholder credentials. This preview leaves local sessions and settings untouched.",
+      "question": "Question",
+      "prompt": "What version is this project?",
+      "arguments": "Tool arguments",
+      "result": "Tool result",
+      "answer": "Answer",
+      "reply": "The current version is {{version}}.",
+      "verify": "Confirm setup, run a new task and check its trace for content. A preview cannot verify setup or recover earlier content.",
+      "setupUnavailable": "Codex setup is unavailable in this space.",
+      "setup": "Open Codex setup",
+      "unavailable": "The sample configuration is unavailable."
+    },
     "demo": {
       "entry": "Try an example",
       "headerEntry": "Demo examples",
