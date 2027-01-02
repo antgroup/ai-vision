@@ -489,24 +489,64 @@ def _normalize_exp_ver_ids(values: list[str] | None) -> list[str]:
     return normalized
 
 
+def _revision_time(value: Any) -> int | float:
+    """Use domain units and zones without rounding nanosecond epochs to microseconds."""
+    text = str(value).strip()
+    if text.isdigit() and 18 <= len(text) <= 19:
+        return int(text)
+    instant = normalize_record_datetime(value)
+    return round(instant.timestamp() * 1_000_000) * 1000 if instant else float("-inf")
+
+
+def _feedback_key(row: dict[str, Any]) -> tuple:
+    """Only break ties after selecting the latest attempt and physical write."""
+    status = row.get("attributes.review_status")
+    return (
+        _revision_time(row.get("attributes.reviewed_at")),
+        status in (ReviewStatus.CONFIRMED.value, ReviewStatus.FALSE_POSITIVE.value),
+        *(str(row.get(key) or "") for key in ("space_id", "trace_id", "span_id")),
+        # Flat rows have no physical span key.
+        str(status or ""),
+        str(row.get("attributes.record.body") or ""),
+    )
+
+
+def _flat_revision_key(row: dict[str, Any]) -> tuple:
+    return (
+        int(row.get("attributes.attempt") or 0),
+        _revision_time(row.get("period")),
+        _feedback_key(row),
+    )
+
+
 def _dedup_list_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
     best: dict[str, dict[str, Any]] = {}
     for row in rows:
-        d = _strip_prefix(row)
-        uuid = str(d["uuid"])
-        candidate = (int(d.get("attempt") or 0), _datetime_rank(d.get("period")))
+        uuid = row["attributes.uuid"]
         current = best.get(uuid)
-        if current is None:
-            best[uuid] = row
-            continue
-        current_d = _strip_prefix(current)
-        current_rank = (
-            int(current_d.get("attempt") or 0),
-            _datetime_rank(current_d.get("period")),
-        )
-        if candidate > current_rank:
+        if current is None or _flat_revision_key(row) > _flat_revision_key(current):
             best[uuid] = row
     return list(best.values())
+
+
+def _resolve_peers(batches: Iterator[list[dict[str, Any]]]) -> Iterator[list[dict[str, Any]]]:
+    """Carry just one candidate when a tied UUID straddles fetch boundaries."""
+    winner = None
+    for rows in batches:
+        if int(rows[0]["max_peers"]) == 1:
+            yield rows
+            continue
+        resolved = []
+        for row in rows:
+            if winner is not None and row["attributes.uuid"] != winner["attributes.uuid"]:
+                resolved.append(winner)
+                winner = None
+            if winner is None or _feedback_key(row) > _feedback_key(winner):
+                winner = row
+        if resolved:
+            yield resolved
+    if winner is not None:
+        yield [winner]
 
 
 def _matches_record_category(
@@ -864,7 +904,7 @@ class DiagnosisRecordStore:
                 page = self.reader.query(ranked_sql(limit), parameters=parameters or None)
                 if not page:
                     return [], 0
-                if not int(page[0]["legacy_time"]):
+                if not int(page[0]["legacy_time"]) and int(page[0]["max_peers"]) == 1:
                     total = int(page[0]["record_count"])
                     return (
                         [_list_item_from_row(row) for row in page] if offset < total else [],
@@ -873,8 +913,10 @@ class DiagnosisRecordStore:
 
             ordered = native and isinstance(self.reader, SignozObClient)
             if ordered:
-                batches = self.reader.query_batches(
-                    ranked_sql(None), parameters=parameters, batch_size=_LIST_BATCH_SIZE
+                batches = _resolve_peers(
+                    self.reader.query_batches(
+                        ranked_sql(None), parameters=parameters, batch_size=_LIST_BATCH_SIZE
+                    )
                 )
             else:
                 batches = _flat_batches(selected, candidates, parameters)
@@ -884,9 +926,11 @@ class DiagnosisRecordStore:
             in_page_order = False
             for rows in batches:
                 matches = [row for row in rows if _matches(row)]
-                # The flag is computed over the entire statement. If any time
-                # needs the domain parser, every batch must use domain order.
-                in_page_order = ordered and not int(rows[0]["legacy_time"])
+                # Both flags cover the entire statement. Tied peers are grouped
+                # by UUID, and legacy times need the domain parser for every batch.
+                in_page_order = (
+                    ordered and not int(rows[0]["legacy_time"]) and int(rows[0]["max_peers"]) == 1
+                )
                 if in_page_order:
                     start = max(0, offset - total)
                     # Only materialize models and validate snapshot definitions
@@ -905,8 +949,8 @@ class DiagnosisRecordStore:
             selected: str, candidates: str, parameters: dict[str, str]
         ) -> Iterator[list[dict[str, Any]]]:
             # Flat readers start each read strictly after the last UUID.
-            # The newest attempt/write is first, so even a single UUID with
-            # more versions than the batch size is complete at the boundary.
+            # Only the last group may be incomplete. Resolve all of its versions
+            # before advancing, including ties beyond the physical batch limit.
             uuid = self._c("attributes.uuid")
             attempt = self.dialect.int_col("attributes.attempt")
             period = self._c("period")
@@ -929,12 +973,22 @@ class DiagnosisRecordStore:
                 )
                 if not rows:
                     break
-                yield _dedup_list_rows(rows)
+                winners = _dedup_list_rows(rows)
                 if len(rows) < _LIST_BATCH_SIZE:
+                    yield winners
                     break
-                boundary = str(rows[-1]["attributes.uuid"]).encode().hex().upper()
+                last = rows[-1]["attributes.uuid"]
+                boundary = str(last).encode().hex().upper()
                 if boundary <= after:
                     raise SignozQueryError("record list cursor did not advance")
+                latest = self._flat_latest(
+                    selected,
+                    f"{candidates} AND {uuid} = :boundary_uuid",
+                    {**parameters, "boundary_uuid": last},
+                )
+                if latest is not None:
+                    winners[-1] = latest
+                yield winners
                 after = parameters["after_uuid"] = boundary
 
         normalized_keyword = keyword.casefold() if keyword else ""
@@ -1026,15 +1080,55 @@ class DiagnosisRecordStore:
     def _detail_order(self):
         return f"{self.dialect.int_col('attributes.attempt')} DESC, {self._c('period')} DESC"
 
+    def _flat_latest(
+        self, selected: str, where: str, parameters: dict[str, str]
+    ) -> dict[str, Any] | None:
+        """Read one flat UUID in bounded chunks with a stable order for OFFSET."""
+        order = ", ".join(
+            f"HEX({self._c('attributes.' + name)})"
+            for name in ("reviewed_at", "review_status", "record.body")
+        )
+        sql = (
+            f"SELECT {selected}, COUNT(*) OVER () AS version_count FROM {self.table} WHERE {where}"
+            f" ORDER BY {self._detail_order()}, {order} LIMIT {_LIST_BATCH_SIZE}"
+        )
+        winner = None
+        offset = 0
+        while True:
+            rows = self.reader.query(f"{sql} OFFSET {offset}", parameters=parameters)
+            if not rows:
+                return winner
+            candidate = max(rows, key=_flat_revision_key)
+            if winner is None or _flat_revision_key(candidate) > _flat_revision_key(winner):
+                winner = candidate
+            offset += len(rows)
+            if offset >= int(rows[0].get("version_count", offset)):
+                return winner
+
     def get_record(self, uuid: str) -> DiagnosisRecord | None:
         parameters = {"record_uuid": _esc(uuid)}
-        where = [self._detail_where(parameters), f"{self._c('attributes.uuid')} = :record_uuid"]
-        sql = self._select_all(where) + f" ORDER BY {self._detail_order()} LIMIT 1"
-        rows = self.reader.query(sql, parameters=parameters)
-        if not rows:
-            return None
-        records = _dedup_latest([_record_from_row(row) for row in rows])
-        return records[0]
+        where = f"{self._detail_where(parameters)} AND {self._c('attributes.uuid')} = :record_uuid"
+        return self._latest_record(where, parameters)
+
+    def _latest_record(self, where: str, parameters: dict[str, str]) -> DiagnosisRecord | None:
+        if isinstance(self.dialect, SignozObDialect) and isinstance(self.reader, SignozObClient):
+            # Rank in storage, before converting the nanosecond period to local text.
+            attempt = self.dialect.int_col("attributes.attempt")
+            sql = f"""
+                SELECT * FROM (
+                    SELECT t.*, RANK() OVER (
+                        ORDER BY COALESCE({attempt}, 0) DESC, {self._c("period")} DESC
+                    ) AS revision_no
+                    FROM {self.table} t WHERE {where}
+                ) versions WHERE revision_no = 1
+            """
+            batches = self.reader.query_batches(
+                sql, parameters=parameters, batch_size=_LIST_BATCH_SIZE
+            )
+            row = max((r for batch in batches for r in batch), key=_feedback_key, default=None)
+        else:
+            row = self._flat_latest("*", where, parameters)
+        return _record_from_row(row) if row is not None else None
 
     def get_record_version(
         self,
@@ -1060,9 +1154,7 @@ class DiagnosisRecordStore:
             self.dialect.time_ge("period", _esc(start, _SAFE_TS)),
             self.dialect.time_lt("period", _esc(end, _SAFE_TS)),
         ]
-        sql = self._select_all(where) + self._order_by_period_desc() + " LIMIT 1"
-        rows = self.reader.query(sql)
-        return _record_from_row(rows[0]) if rows else None
+        return self._latest_record(" AND ".join(where), {})
 
     def write_record(self, record: DiagnosisRecord, *, attempt: int = 0) -> str:
         if self.trace_deletion:

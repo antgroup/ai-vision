@@ -145,7 +145,11 @@ class InMemorySignozClient:
             )
         limit_match = re.search(r"\bLIMIT\s+(\d+)", sql, flags=re.IGNORECASE)
         if limit_match:
-            result = result[: int(limit_match.group(1))]
+            if "AS version_count" in order_sql:
+                result = [dict(row, version_count=len(result)) for row in result]
+            offset_match = re.search(r"\bOFFSET\s+(\d+)", sql, flags=re.IGNORECASE)
+            offset = int(offset_match[1]) if offset_match else 0
+            result = result[offset : offset + int(limit_match[1])]
         return result
 
     def seed(self, table: str, records: list[dict]) -> None:

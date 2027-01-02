@@ -409,6 +409,12 @@ that supersedes a pending review. This makes the reported total and deep pages u
   review state only on the winning version. Count all matches across Jobs, sort globally
   with missing times last and UUID ascending for ties, then apply limit and offset.
   Bound each read independently of the size of the logical result set.
+- When both attempt and physical write time tie, compare review instants using the
+  domain timestamp parser. A known time wins over an absent one. Equal or missing
+  times prefer a terminal status (confirmed or falsePositive), then the greatest
+  physical span key. Flat rows without keys use status and serialized body as
+  deterministic tie-breakers. Apply this rule to the list, detail, feedback conflict
+  check and read-back of a specific feedback version. An older attempt or write never wins by review time.
 - Each HTTP request reads current data. A review committed between requests may change
   the total or move a record to another page. Offset traversal guarantees exact coverage
   for fixed inputs. No snapshot identifier or cross-request state is introduced.
@@ -436,10 +442,14 @@ identity or authorization boundary changes. The upstream proxy still owns end-us
 ### Impact and risks
 
 Full counts may require more server work. Queries needing application-side predicates
-can hold a server-side cursor while reading winners in batches. A flat-column adapter
+can hold a server-side cursor while reading winners in batches. Tied revisions
+or legacy timestamps can require a second read. In that case both results and
+total come from the second statement. The application may retain up to offset
+plus limit candidates and a fetch batch. A flat-column adapter
 can read separate batches, so a review of a later UUID can appear in that request.
 Readers must not treat a failed read as an empty page.
-Rolling back needs no migration and restores the incomplete results on large queries.
+Rolling back needs no migration. It restores the incomplete results on large queries
+and the ambiguity between physical writes at the same instant.
 
 ### Alternatives
 

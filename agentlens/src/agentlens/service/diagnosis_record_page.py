@@ -17,21 +17,23 @@ def _winner_keys(
     uuid = dialect.col("attributes.uuid")
     attempt = dialect.int_col("attributes.attempt")
     period = dialect.col("period")
-    review = dialect.col("attributes.review_status")
-    review_where = " AND review_state = :review_state" if filter_review else ""
+    review = dialect.col("attributes.review_status") if filter_review else "NULL"
+    # Keep every top peer when attempt and write time collide. In particular,
+    # a review filter must not hide the peer that supersedes a matching row.
+    window = f"PARTITION BY HEX({uuid}) ORDER BY COALESCE({attempt}, 0) DESC, {period} DESC"
+    review_where = "WHERE peers > 1 OR review_state = :review_state" if filter_review else ""
     return f"""
         SELECT * FROM (
-            SELECT org_id AS org_key, space_id AS space_key,
-                   trace_id AS trace_key, span_id AS span_key,
-                   HEX({uuid}) AS logical_id, {sort} AS sort_value,
-                   {review} AS review_state,
-                   ROW_NUMBER() OVER (
-                       PARTITION BY HEX({uuid})
-                       ORDER BY COALESCE({attempt}, 0) DESC, {period} DESC,
-                                space_id, trace_id, span_id
-                   ) AS revision_no
-            FROM {table} WHERE {candidates}
-        ) versions WHERE revision_no = 1{review_where}
+            SELECT versions.*, COUNT(*) OVER (PARTITION BY logical_id) AS peers
+            FROM (
+                SELECT org_id AS org_key, space_id AS space_key,
+                       trace_id AS trace_key, span_id AS span_key,
+                       HEX({uuid}) AS logical_id, {sort} AS sort_value,
+                       {review} AS review_state,
+                       RANK() OVER ({window}) AS revision_no
+                FROM {table} WHERE {candidates}
+            ) versions WHERE revision_no = 1
+        ) latest {review_where}
     """
 
 
@@ -58,8 +60,8 @@ def record_page_sql(
 
     The store validates the sort field and direction. Restrict the window
     functions to the physical primary key and the fields needed for ranking.
-    With an application predicate, stream all winners in the same order
-    so skipping matches requires no offset-sized collection in Python.
+    Ordinary application predicates stream rows in final order. If there
+    are tied revisions, keep each UUID together for the store to resolve.
     """
     sort = dialect.col(f"attributes.{sort_by}")
     order = "DESC" if sort_order == "desc" else "ASC"
@@ -76,6 +78,9 @@ def record_page_sql(
 
     keys = _winner_keys(dialect, table, candidates, filter_review, sort)
     window = cap = ""
+    # Group colliding peers even if they have different user-facing sort keys.
+    # An ordinary stream retains final page order, including the UUID tie break.
+    group = "CASE WHEN peers > 1 THEN logical_id END, " if limit is None else ""
     # Return one anchor for a nonempty result when the requested offset is
     # past its end. This preserves the total without a second count query.
     if limit is not None:
@@ -85,14 +90,17 @@ def record_page_sql(
         )
         cap = f" LIMIT {limit}"
     return f"""
-        SELECT {selected}, page.record_count, page.position_no, page.legacy_time
+        SELECT {selected}, page.record_count, page.position_no, page.legacy_time,
+               page.max_peers, page.space_key AS space_id,
+               page.trace_key AS trace_id, page.span_key AS span_id
         FROM {table}
         INNER JOIN (
             SELECT * FROM (
                 SELECT org_key, space_key, trace_key, span_key,
-                       COUNT(*) OVER () AS record_count, {legacy} AS legacy_time,
+                       MAX(peers) OVER () AS max_peers, {legacy} AS legacy_time,
+                       COUNT(*) OVER () AS record_count,
                        ROW_NUMBER() OVER (
-                           ORDER BY sort_value IS NULL, {sort_key} {order}, logical_id
+                           ORDER BY {group}sort_value IS NULL, {sort_key} {order}, logical_id
                        ) AS position_no
                 FROM ({keys}) winners
             ) numbered
