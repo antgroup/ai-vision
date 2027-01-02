@@ -3,13 +3,18 @@ import { Check, Copy, KeyRound } from "lucide-react"
 import { useTranslation } from "react-i18next"
 import { Link } from "react-router-dom"
 import { buildAgentScopedUrl } from "@/agents/lib/agentDashboardRoute"
+import {
+  isConfigGuideV2,
+  type ConfigGuide,
+} from "@/components/agents/guidance/types"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs"
+import { useAgent } from "@/contexts/AgentContext"
 import { useSpace } from "@/contexts/SpaceContext"
 import { TraceVerification } from "./TraceVerification"
 import { PilotLocalMerge } from "./PilotLocalMerge"
-import { pilotSwitches } from "./pilotMerge"
+import { pilotCaptureEnabled } from "./pilotMerge"
 import {
   pilotCheckCommands,
   pilotConfigOrigin,
@@ -110,7 +115,6 @@ function PilotConfiguration({
   const [source, setSource] = useState("")
   const [captureOverride, setCaptureOverride] = useState<boolean>()
   const [captureEdited, setCaptureEdited] = useState(false)
-  const [httpOverride, setHttpOverride] = useState<boolean>()
   const deploymentUrl = useOnboardingPublicUrl()
   const allowSameOriginHttp =
     import.meta.env.DEV ||
@@ -138,21 +142,25 @@ function PilotConfiguration({
     appId === "cursor" && clientId === "cursor-cli"
       ? "cursor-cli"
       : configurationAgentId
-  const imported = pilotSwitches(source, selectedPolicyId)
-  const captureMessageContent = captureOverride ?? imported.capture
-  const supplementalHttp = httpOverride ?? imported.http
+  const captureMessageContent =
+    captureOverride ?? pilotCaptureEnabled(source, selectedPolicyId)
   const cleartextHttp = Boolean(
     configOrigin && pilotUsesCleartextHttp(configOrigin)
   )
   const previewOrigin = "https://example.invalid"
   const previewKey = "<PROJECT_KEY>"
   const { copy, copiedLabel, copyErrorLabel } = useOnboardingCopy()
+  const { agentTypes } = useAgent()
   const configOptions = {
     agentId: configurationAgentId,
+    catalogAppIds: agentTypes.flatMap(({ config_guide }) => {
+      const guide = config_guide as ConfigGuide | undefined
+      const id = isConfigGuideV2(guide) && guide.pilot?.agent_id
+      return typeof id === "string" ? [id] : []
+    }),
     projectUuid,
     allowHttp: allowSameOriginHttp,
     captureMessageContent: showCaptureOption && captureMessageContent,
-    supplementalHttp,
   }
   const config =
     configOrigin && projectKey
@@ -226,26 +234,9 @@ function PilotConfiguration({
           </span>
         </label>
       )}
-      <label className="flex items-start gap-2 text-sm">
-        <input
-          type="checkbox"
-          className="mt-1 size-4 shrink-0"
-          checked={supplementalHttp}
-          onChange={(event) => setHttpOverride(event.target.checked)}
-        />
-        <span>
-          <span className="block font-medium">
-            {t("pilotOnboarding.supplementalHttp")}
-          </span>
-          <span className="block text-muted-foreground">
-            {t("pilotOnboarding.supplementalHttpHelp")}
-          </span>
-          <span className="mt-1 block text-muted-foreground">
-            <strong>{t("pilotOnboarding.httpNoteLabel")}</strong>{" "}
-            {t("pilotOnboarding.httpNote")}
-          </span>
-        </span>
-      </label>
+      <p className="text-sm text-muted-foreground">
+        {t("pilotOnboarding.httpNote")}
+      </p>
       {viewExistingCredential && (
         <div className="space-y-2">
           <p className="text-sm text-muted-foreground">
@@ -267,7 +258,6 @@ function PilotConfiguration({
         platform={platform}
         appId={appId}
         selectedClient={selectedPolicyId}
-        http={supplementalHttp}
         captureEdited={captureEdited || !showCaptureOption}
         onSourceChange={setSource}
       >

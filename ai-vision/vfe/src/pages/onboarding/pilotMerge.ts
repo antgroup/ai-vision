@@ -1,4 +1,8 @@
-import { pilotPolicyIds, pilotProjectId, protectQoderIdea } from "./pilotSetup.ts"
+import {
+  pilotPolicyIds,
+  pilotProjectId,
+  protectQoderIdea,
+} from "./pilotSetup.ts"
 
 type Section = Record<string, unknown>
 const prefix = "X-AIVision-Pilot-"
@@ -90,6 +94,12 @@ function httpEnabled(http: Section) {
   return http.enabled === undefined ? Boolean(http.url) : http.enabled === true
 }
 
+function contentOnly(entry?: Section) {
+  return (
+    entry?.captureMessageContent === false && Object.keys(entry).length === 1
+  )
+}
+
 const appNames = new Map(
   Object.entries({
     codex: "Codex",
@@ -128,17 +138,19 @@ export function pilotSummary(
   ]
   const changes = apps.flatMap((name) => {
     const policy = after.agents[name]
-    const protectionOnly = (entry?: Section) =>
-      name === "qoder-idea" &&
-      entry?.enabled === undefined &&
-      entry?.captureMessageContent === false
-    if (policy?.enabled === false || protectionOnly(policy)) return []
     const key = prefix + pilotProjectId(name)
+    const protectionOnly = (entry: Section | undefined, route: unknown) =>
+      contentOnly(entry) && (route === undefined || name === "qoder-idea")
+    if (
+      policy?.enabled === false ||
+      protectionOnly(policy, after.otlpTrace.headers[key])
+    )
+      return []
     const previous = before.agents?.[name]
     const linked =
       before.otlpTrace?.headers?.[key] ?? before.http?.headers?.[key]
     const existing =
-      !protectionOnly(previous) &&
+      !protectionOnly(previous, linked) &&
       previous?.enabled !== false &&
       (previous !== undefined || linked !== undefined)
     const capture =
@@ -171,26 +183,24 @@ export function pilotSummary(
         : null)
     return { label, action, moved }
   })
-  const reporting = httpEnabled(after.http)
   return {
     changes,
-    reporting:
-      reporting === httpEnabled(before.http ?? {}) ? undefined : reporting,
+    reporting: httpEnabled(before.http ?? {})
+      ? undefined
+      : httpEnabled(after.http),
   }
 }
 
-export function pilotSwitches(text: string, app: string) {
+export function pilotCaptureEnabled(text: string, app: string) {
   try {
     const root = parseConfig(text)
     const agents = section(root, "agents")
-    return {
-      capture:
-        section(root, "otlpTrace").captureMessageContent !== false &&
-        section(agents, app).captureMessageContent === true,
-      http: httpEnabled(section(root, "http")),
-    }
+    return (
+      section(root, "otlpTrace").captureMessageContent !== false &&
+      section(agents, app).captureMessageContent === true
+    )
   } catch {
-    return { capture: false, http: false }
+    return false
   }
 }
 
@@ -198,19 +208,27 @@ export function mergePilotConfig(
   text: string,
   config: string,
   replaceProject = false,
-  httpOverride?: boolean,
   captureEdited = false,
   selectedClient?: string
 ) {
   const root = parseConfig(text)
   const before = JSON.stringify(root)
   const next = JSON.parse(config)
-  const added = new Set(Object.keys(next.agents))
-  if (next.agents["qoder-idea"]?.enabled === undefined)
-    added.delete("qoder-idea")
+  const added = new Set(
+    Object.keys(next.agents).filter((id) => next.agents[id].enabled === true)
+  )
   const [key] = Object.keys(next.otlpTrace.headers)
   const credential = next.otlpTrace.headers[key]
   const agents = section(root, "agents")
+  const hasReporting = [
+    "http",
+    "otlpTrace",
+    "cms",
+    "sls",
+    "jsonl",
+    "collectTrace",
+    "collectLog",
+  ].some((name) => Object.hasOwn(root, name))
   const trace = section(root, "otlpTrace")
   const http = section(root, "http")
   const cms = root.cms === undefined ? undefined : object(root.cms)
@@ -242,7 +260,14 @@ export function mergePilotConfig(
     )
       throw new PilotMergeError("project")
   }
-  const apps = new Set(Object.keys(agents))
+  // Stopping collection removes route headers but leaves the destination
+  // and content policies. Any remaining route still needs a valid binding.
+  const sameDestination = trace.endpoint === endpoint || http.url === url
+  const apps = new Set(
+    Object.keys(agents).filter(
+      (name) => !sameDestination || !contentOnly(object(agents[name]))
+    )
+  )
   for (const table of [otlp, routes]) {
     for (const header of Object.keys(table)) {
       if (!header.startsWith(prefix)) continue
@@ -270,6 +295,17 @@ export function mergePilotConfig(
     (Object.hasOwn(next.agents, projectId)
       ? projectId
       : Object.keys(next.agents)[0])
+  // Both installers list Codex and OpenCode even when only one is selected.
+  // Do not infer first setup from a partial file that omits the other client.
+  const others = Object.keys(agents).filter((id) => id !== selected)
+  const firstConnection =
+    !hasReporting &&
+    Object.hasOwn(agents, selected) &&
+    object(agents[selected]).enabled === true &&
+    others.length > 0 &&
+    (selected !== "codex" || others.includes("opencode")) &&
+    (selected !== "opencode" || others.includes("codex")) &&
+    others.every((id) => object(agents[id]).enabled === false)
   const disabled = new Set<string>()
   for (const name of added) {
     if (name === selected || !Object.hasOwn(agents, name)) continue
@@ -277,7 +313,8 @@ export function mergePilotConfig(
     if (current.enabled === false) disabled.add(name)
   }
   const existingProject = Object.keys(agents).some(
-    (name) => pilotProjectId(name) === pilotProjectId(selected)
+    (name) =>
+      apps.has(name) && pilotProjectId(name) === pilotProjectId(selected)
   )
   for (const name of kept) {
     if (pilotProjectId(name) !== projectId || !Object.hasOwn(agents, name))
@@ -287,7 +324,7 @@ export function mergePilotConfig(
   if (!captureEdited) {
     for (const name of added) {
       if (disabled.has(name)) continue
-      if (!Object.hasOwn(agents, name)) {
+      if (!apps.has(name) || !Object.hasOwn(agents, name)) {
         if (existingProject && name !== selected)
           next.agents[name].captureMessageContent = false
         continue
@@ -329,7 +366,13 @@ export function mergePilotConfig(
     protectQoderIdea(agents)
     kept.push("qoder-idea")
   }
-  http.enabled = httpOverride ?? httpEnabled(http)
+  if (firstConnection) {
+    for (const [name, policy] of Object.entries(next.agents)) {
+      if (!Object.hasOwn(agents, name) && contentOnly(object(policy)))
+        agents[name] = policy
+    }
+  }
+  http.enabled = firstConnection || httpEnabled(http)
   if (http.enabled || Object.hasOwn(routes, key)) routes[key] = credential
   const projects = new Set(kept.map(pilotProjectId))
   for (const name of projects) {

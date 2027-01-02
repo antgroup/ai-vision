@@ -12,6 +12,12 @@ const spaceKey = "synthetic-pilot-ui-key"
 const deploymentUrl = "https://aivision.example.invalid"
 const text = (key: string) => uiText("en-US", key)
 
+function connectedApps(agents: Record<string, { enabled?: boolean }>) {
+  const policies = Object.values(agents).filter((agent) => !agent.enabled)
+  expect(policies).toEqual(expect.arrayOf({ captureMessageContent: false }))
+  return Object.keys(agents).filter((id) => agents[id].enabled)
+}
+
 async function openPilotMarket(page: Page, liveCatalog = false) {
   await prepare(page)
   await page.addInitScript(() => {
@@ -403,17 +409,20 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
   })
   async function checkMerge(source: string, target: string) {
     const preview = guide.locator("pre code").filter({ hasText: '"otlpTrace"' })
-    for (const supplementalHttp of [false, true]) {
+    for (const reporting of [false, true]) {
       for (const capture of [false, true]) {
-        const input = pilotConfiguration({
+        const config = pilotConfiguration({
           agentId: source,
           deploymentUrl,
           projectUuid: antigravityCliUuid,
           projectKey: spaceKey,
-          supplementalHttp,
           captureMessageContent: !capture,
         })!
-        await guide.getByPlaceholder(text("pilotMerge.paste")).fill(input)
+        const input = JSON.parse(config)
+        if (!reporting) input.http = { enabled: false }
+        await guide
+          .getByPlaceholder(text("pilotMerge.paste"))
+          .fill(JSON.stringify(input))
         await captureContent.setChecked(capture)
         await copyConfig.click()
         const copied = JSON.parse(
@@ -433,11 +442,11 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
         }
         expect(copied.otlpTrace.captureMessageContent).toBe(true)
         expect(copied.otlpTrace.headers).toEqual({
-          ...JSON.parse(input).otlpTrace.headers,
+          ...input.otlpTrace.headers,
           [`X-AIVision-Pilot-${target}`]: pilotCredential,
         })
-        expect(copied.http.enabled).toBe(supplementalHttp)
-        if (supplementalHttp)
+        expect(copied.http.enabled).toBe(reporting)
+        if (reporting)
           expect(copied.http.headers).toEqual(copied.otlpTrace.headers)
       }
     }
@@ -484,11 +493,8 @@ test("HTTP deployment copies Pilot configuration", async ({
       hasText: text("pilotOnboarding.cleartextHttpWarning"),
     })
   ).toBeVisible()
-  const http = guide.getByRole("checkbox", {
-    name: text("pilotOnboarding.supplementalHttp"),
-  })
+  await expect(guide.getByRole("checkbox")).toHaveCount(1)
   await captureContent.check()
-  await http.check()
   await expect(
     guide.getByRole("alert").filter({
       hasText: text("pilotOnboarding.cleartextHttpWarning"),
@@ -498,12 +504,11 @@ test("HTTP deployment copies Pilot configuration", async ({
     name: "config.json",
     mimeType: "application/json",
     buffer: Buffer.from(
-      '{"http":{"enabled":false},"agents":{"codex":{"captureMessageContent":false}}}'
+      '{"agents":{"codex":{"enabled":true},"opencode":{"enabled":false}}}'
     ),
   })
   await expect(guide.getByText("config.json", { exact: true })).toHaveCount(2)
   await expect(captureContent).toBeChecked()
-  await expect(http).toBeChecked()
   await page.evaluate(() =>
     document.addEventListener("copy", (event) => {
       const copied = event.clipboardData?.getData("text/plain")
@@ -516,6 +521,7 @@ test("HTTP deployment copies Pilot configuration", async ({
   )
   const origin = new URL(page.url()).origin
   expect(output.agents.codex.captureMessageContent).toBe(true)
+  expect(output.agents.opencode).toEqual({ enabled: false })
   expect(output.http.enabled).toBe(true)
   expect(output.otlpTrace.endpoint).toBe(`${origin}/api/public/otel/v1/traces`)
   expect(output.http.url).toBe(`${origin}/api/public/pilot/v1/events`)
@@ -1100,7 +1106,7 @@ test("Codex Pilot onboarding preserves existing configurations through the proje
   })
   expect(manualConfig.agents.codex.captureMessageContent).toBe(false)
   expect(manualConfig.otlpTrace.captureMessageContent).toBe(false)
-  expect(manualConfig.http).toEqual({ enabled: false })
+  expect(manualConfig.http.headers).toEqual(manualConfig.otlpTrace.headers)
   await expect(guide.getByTestId("pilot-summary")).toContainText(
     "Codex will connect without collecting"
   )
@@ -1135,12 +1141,23 @@ test("Codex Pilot onboarding preserves existing configurations through the proje
   const config = JSON.parse(
     await page.evaluate(() => navigator.clipboard.readText())
   )
+  expect(connectedApps(config.agents)).toEqual(["codex"])
   expect(config).toEqual({
     collectLog: false,
     collectTrace: true,
     cms: { enabled: false },
-    agents: { codex: { enabled: true, captureMessageContent: false } },
-    http: { enabled: false },
+    agents: expect.objectContaining({
+      codex: { enabled: true, captureMessageContent: false },
+      opencode: { captureMessageContent: false },
+      "claude-code": { captureMessageContent: false },
+      "qoder-idea": { captureMessageContent: false },
+      "cursor-cli": { captureMessageContent: false },
+    }),
+    http: {
+      enabled: true,
+      url: `${deploymentUrl}/api/public/pilot/v1/events`,
+      headers: { [pilotHeader]: pilotCredential },
+    },
     otlpTrace: {
       endpoint: `${deploymentUrl}/api/public/otel/v1/traces`,
       headers: {
@@ -1149,6 +1166,8 @@ test("Codex Pilot onboarding preserves existing configurations through the proje
       captureMessageContent: false,
     },
   })
+  await expect(guide.getByRole("checkbox")).toHaveCount(1)
+  await expect(guide.getByText(text("pilotOnboarding.httpNote"))).toBeVisible()
   await expect(captureContent).not.toBeChecked()
   await captureContent.check()
   await configCopyButton.click()
@@ -1156,23 +1175,20 @@ test("Codex Pilot onboarding preserves existing configurations through the proje
     await page.evaluate(() => navigator.clipboard.readText())
   )
   expect(withContent.agents.codex.captureMessageContent).toBe(true)
+  expect(withContent.agents).toEqual({
+    ...config.agents,
+    codex: { enabled: true, captureMessageContent: true },
+  })
   expect(withContent.otlpTrace.captureMessageContent).toBe(true)
-  expect(withContent.http.enabled).toBe(false)
+  expect(withContent.http).toEqual(config.http)
   await captureContent.uncheck()
-  await guide
-    .getByRole("checkbox", { name: text("pilotOnboarding.supplementalHttp") })
-    .check()
   await configCopyButton.click()
   const withoutContent = JSON.parse(
     await page.evaluate(() => navigator.clipboard.readText())
   )
   expect(withoutContent.agents.codex.captureMessageContent).toBe(false)
   expect(withoutContent.otlpTrace.captureMessageContent).toBe(false)
-  expect(withoutContent.http).toEqual({
-    enabled: true,
-    url: `${deploymentUrl}/api/public/pilot/v1/events`,
-    headers: { [pilotHeader]: pilotCredential },
-  })
+  expect(withoutContent.http).toEqual(config.http)
   await expect(keyField).toHaveValue(spaceKey)
   await expect(configCopyButton).toBeEnabled()
   const tracesHref = await guide
@@ -1430,10 +1446,16 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   const workbuddyConfig = JSON.parse(
     await page.evaluate(() => navigator.clipboard.readText())
   )
-  expect(workbuddyConfig.agents).toEqual({
-    workbuddy: { enabled: true, captureMessageContent: false },
+  expect(connectedApps(workbuddyConfig.agents)).toEqual(["workbuddy"])
+  expect(workbuddyConfig.agents.workbuddy).toEqual({
+    enabled: true,
+    captureMessageContent: false,
   })
-  expect(workbuddyConfig.http.enabled).toBe(false)
+  expect(workbuddyConfig.agents.codex).toEqual({ captureMessageContent: false })
+  expect(workbuddyConfig.http.enabled).toBe(true)
+  expect(workbuddyConfig.http.headers).toEqual(
+    workbuddyConfig.otlpTrace.headers
+  )
   expect(workbuddyConfig.otlpTrace.headers).toEqual({
     "X-AIVision-Pilot-workbuddy": pilotCredential,
   })
@@ -1562,7 +1584,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     const config = JSON.parse(
       await page.evaluate(() => navigator.clipboard.readText())
     )
-    expect(Object.keys(config.agents)).toEqual([appId])
+    expect(connectedApps(config.agents)).toEqual([appId])
     expect(config.otlpTrace.headers).toEqual({
       [`X-AIVision-Pilot-${appId}`]: `Basic ${Buffer.from(`${uuid}:${spaceKey}`).toString("base64")}`,
     })
@@ -1663,7 +1685,7 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
     const copied = JSON.parse(
       await page.evaluate(() => navigator.clipboard.readText())
     )
-    expect(Object.keys(copied.agents)).toEqual(
+    expect(connectedApps(copied.agents)).toEqual(
       name === "Qoder for JetBrains" ? ["qoder", "qoder-idea"] : ["qoder"]
     )
     expect(Object.keys(copied.otlpTrace.headers)).toEqual([

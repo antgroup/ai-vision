@@ -106,11 +106,11 @@ export function pilotConfigOrigin(
 type PilotConfigurationOptions = {
   deploymentUrl: string
   agentId: string
+  catalogAppIds?: readonly string[]
   projectUuid: string
   projectKey: string
   allowHttp?: boolean
   captureMessageContent?: boolean
-  supplementalHttp?: boolean
 }
 
 const AGENT_ONBOARDING_SOURCE_METADATA_KEY = "onboarding_source"
@@ -183,14 +183,28 @@ export function protectQoderIdea(agents: Record<string, unknown>) {
   agents["qoder-idea"] = { captureMessageContent: false }
 }
 
-function pilotAgentPolicies(appId: string, captureMessageContent: boolean) {
-  const agents = Object.fromEntries(
-    pilotPolicyIds(appId).map((id) => [
+const pilotAppId = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+
+function pilotAgentPolicies({
+  agentId,
+  catalogAppIds = [],
+  captureMessageContent = false,
+}: PilotConfigurationOptions) {
+  const agents: Record<string, unknown> = Object.fromEntries(
+    pilotPolicyIds(agentId).map((id) => [
       id,
       { enabled: true, captureMessageContent },
     ])
   )
-  if (appId === "qoder" && captureMessageContent) protectQoderIdea(agents)
+  // HTTP uses per-app policies, independently of the OTLP capture switch.
+  // A policy alone neither installs a client nor gives it a project route.
+  for (const app of [agentId, ...catalogAppIds]) {
+    if (!pilotAppId.test(app)) continue
+    for (const id of pilotProjectPolicyIds(app)) {
+      if (!Object.hasOwn(agents, id))
+        agents[id] = { captureMessageContent: false }
+    }
+  }
   return agents
 }
 
@@ -203,7 +217,7 @@ function pilotConfigurationParts({
 }: PilotConfigurationOptions) {
   const endpoint = pilotTraceEndpoint(deploymentUrl, allowHttp)
   if (
-    !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(appId) ||
+    !pilotAppId.test(appId) ||
     !endpoint ||
     !/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(projectUuid) ||
     !/^[\x21-\x7e]+$/.test(projectKey) ||
@@ -222,25 +236,19 @@ function pilotConfigurationParts({
 export function pilotConfiguration(options: PilotConfigurationOptions) {
   const parts = pilotConfigurationParts(options)
   if (!parts) return null
-  const {
-    agentId: appId,
-    captureMessageContent = false,
-    supplementalHttp = false,
-  } = options
+  const { captureMessageContent = false } = options
   const { endpoint, origin, headers } = parts
   return JSON.stringify(
     {
       collectLog: false,
       collectTrace: true,
       cms: { enabled: false },
-      agents: pilotAgentPolicies(appId, captureMessageContent),
-      http: supplementalHttp
-        ? {
-            enabled: true,
-            url: `${origin}/api/public/pilot/v1/events`,
-            headers,
-          }
-        : { enabled: false },
+      agents: pilotAgentPolicies(options),
+      http: {
+        enabled: true,
+        url: `${origin}/api/public/pilot/v1/events`,
+        headers,
+      },
       otlpTrace: {
         endpoint,
         headers,

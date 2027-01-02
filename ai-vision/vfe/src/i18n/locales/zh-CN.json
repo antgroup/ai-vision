@@ -7536,7 +7536,7 @@
     "pasteAction": "粘贴配置",
     "preview": "预览完整配置",
     "first": "复制后保存为 config.json，再重启 Pilot。已有文件请先合并，避免覆盖其他应用。",
-    "help": "首次接入可跳过。配置仅在浏览器内合并，不上传、不修改原文件。",
+    "help": "请选择已有的 config.json，保留安装时选择的应用。没有配置文件时可跳过。合并仅在浏览器内进行，不会上传或修改原文件。",
     "choose": "选择配置文件",
     "same": "配置已一致，无需修改。",
     "access": "文件为空或无法读取，请重新选择。",
@@ -7558,17 +7558,14 @@
     "start": "{{app}} 将保持接入，开始采集输入和输出正文。",
     "stop": "{{app}} 将保持接入，停止采集输入和输出正文。",
     "moved": "{{app}} 的新数据将发送到当前 AI Vision 项目，不再发送到原项目。",
-    "reportOn": "此 Pilot 实例中的所有应用都将开启看板上报。",
-    "reportOff": "此 Pilot 实例中的所有应用都将关闭看板上报。",
+    "reportOn": "此 Pilot 实例将开始向看板上报数据。",
+    "reportOff": "合并后，此文件的看板上报仍将关闭，轨迹采集不受影响。",
     "protect": "配置文件含有密钥，请勿分享。",
     "other": "其他应用",
     "save": "备份原文件，确认没有其他修改后，全选原文件内容并粘贴替换，保存后重启 Pilot。配置包含凭证，请勿分享。"
   },
   "pilotOnboarding": {
-    "supplementalHttp": "开启数据看板统计",
-    "supplementalHttpHelp": "通过 HTTP 上报会话数、模型调用次数、Token 用量等统计事件。关闭后，数据看板可能无数据，但不影响 Agent 轨迹采集。",
-    "httpNoteLabel": "注意：",
-    "httpNote": "此设置对当前 Pilot 实例的所有应用生效，上报内容可能包含文件路径。",
+    "httpNote": "看板上报对当前 Pilot 实例中的所有应用生效，可能包含文件路径。其他应用按各自的设置采集正文。",
     "checkPilotTitle": "检查 Pilot",
     "checkAgentTitle": "检查 {{name}}",
     "checkSelectedAgentTitle": "检查接入方式",
@@ -7639,7 +7636,7 @@
         "unix": "在运行 {{name}} 的机器上打开终端，复制并执行 Pilot 官方安装命令。",
         "windows": "在运行 {{name}} 的机器上打开 PowerShell，复制并执行 Pilot 官方安装命令。"
       },
-      "installResult": "安装器默认安装 LoongSuite Pilot 的最新发布版本。如果安装器列出 {{name}}，请选择它。安装完成后继续配置 AI Vision 上报。"
+      "installResult": "安装器默认安装最新版 LoongSuite Pilot。首次安装时，如果列表中有 {{name}}，请先只选择该应用。其他应用可在之后逐个接入。"
     },
     "marketDescription": "通过 LoongSuite Pilot 将任务轨迹上报到当前 AI Vision 空间",
     "windowsInstallHelp": "用运行应用的同一个用户打开 PowerShell，执行以下命令。",
