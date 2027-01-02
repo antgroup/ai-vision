@@ -105,3 +105,59 @@ ABI 1.3.0 发布前需排空旧可执行 Task 或保留兼容 Worker。reservati
 ### 实施说明
 
 源实现和离线合同已实现；Task 4 报告记录精确检查、风险及待补真实 gate。
+
+## task-attempt-ownership@20270101-0647
+
+**Fence recovery points and terminal results by attempt**
+
+```yaml
+record_id: task/attempt-ownership@20270101-0647
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2027-01-01T06:47+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/attempt-ownership@20261009-1945
+related_records:
+  - task-runner/execution-pipeline@20270101-0647
+  - task/lifecycle@20270101-0647
+affected_objects:
+  - scheduler
+  - task-runner
+  - task-stats
+  - diagnosis-record
+  - llm-judge
+canonical_doc: docs/architecture.md
+```
+
+### Background
+
+A previously lost Worker may still run, even under a reused Worker identity.
+
+### Decision
+
+- Only the current RUNNING Worker and attempt may publish a checkpoint or transition to success or failure. Lock the task row for a short transaction and verify the job, frozen definition and exact previous point before appending one batch from the current attempt. Never hold the lock during telemetry I/O.
+- Publish full statistics with the winning terminal transition. Only its winner reports terminal TaskStats. Multiple physical DiagnosisRecords may exist. Read the highest attempt per logical identity and the latest period within that attempt.
+- A bounded Judge must still durably claim each new request under the current ownership fence before sending it. An issued ticket can finish after rescue. Account for its response idempotently without altering task state, statistics or snapshot, and never resend to repair accounting.
+- Preserve legacy execution without ownership polling and the Master's separate lease token check.
+
+### Unchanged
+
+No preemption or new Judge budget. Legacy command dispatch and already issued requests retain their existing behavior.
+
+### Impact and risks
+
+A lost owner can still append telemetry. It cannot advance a recovery point or replace a terminal result.
+
+### Alternatives
+
+Worker identity alone cannot distinguish successive runs on the same instance.
+
+### Validation
+
+Exercise a stale writer before and after the next commit, under both the original and a different Worker identity. Reject a duplicate commit and test publication after terminal cleanup.
+
+### Implementation notes
+
+The task row contains at most one private, versioned checkpoint. No client receives this field.

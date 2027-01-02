@@ -120,6 +120,10 @@ class TaskModel(Base):
     stats: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     execution_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     judge_request_ledger: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    # The checkpoint never enters Task DTOs, list queries or terminal stats.
+    evaluation_checkpoint: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True, deferred=True
+    )
     gmt_create, gmt_modified, creator, modifier = _audit()
     __table_args__ = (
         Index("idx_task_job_sched", "job_uuid", "scheduled_at"),

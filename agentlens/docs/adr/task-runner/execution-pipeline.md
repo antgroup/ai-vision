@@ -239,3 +239,63 @@ Runner 冻结定义、retry、skip、failed、stale attempt、稀疏记录与原
 ### 实施说明
 
 Runner 快照入口和 metadata 传播已实现，原终态 fence 与 Record 选择路径保留。
+
+## task-runner-execution-pipeline@20270101-0647
+
+**Resume verified deterministic rule batches**
+
+```yaml
+record_id: task-runner/execution-pipeline@20270101-0647
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2027-01-01T06:47+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task-runner/execution-pipeline@20261009-1800
+related_records:
+  - task/execution-snapshot@20261103-1505
+  - task/attempt-ownership@20270101-0647
+  - scheduler/task-recovery@20270101-0647
+affected_objects:
+  - task
+  - trace-retrieval
+  - projection
+  - executor
+  - diagnosis-record
+  - task-stats
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+The current recovery path can repeat an entire evaluation even when its immutable definition and all input rows still match. A saved row count cannot locate the boundary because filters, skips and multiple checks change the number of records per input.
+
+### Decision
+
+- Restore the supported execution snapshot after acquiring the attempt. Reject incompatible versions before opening executors. Legacy tasks use live definitions. Resolve credentials at runtime.
+- Reuse task-scoped executors and shared Trace reads and projections. Each check takes one of pre-evaluation, skip or evaluation. Count all outcomes before filtering evaluation records. A skip counts all declared metrics without creating a metric or a record.
+- Only frozen deterministic rules with the default pre-evaluation path and no selector may checkpoint. Bind task, job, schedule, snapshot, native references, ordered keys, and all phase-one and hydrated rows. Read in groups of ten and verify again before evaluating each group.
+- After each ten completed samples confirm the retained record identities for that attempt, then atomically advance the private recovery point. Save counters and bounded examples separately from the published statistics. A partial tail has no checkpoint.
+- Before reuse, validate the complete binding, progress, and all retained record proofs. Restore definitions from the snapshot. Start with the next uncommitted sample. Mismatch, missing evidence or read failure fails the task with incomplete source coverage. A stale owner stops publishing.
+- Report terminal statistics only after the worker, attempt and status comparison succeeds. Dispose of executors on exit.
+
+### Unchanged
+
+The runtime selects the projection. Checks for the same Trace may run concurrently. Logical record selection and the terminal score policy stay unchanged. Model requests, Python rules and selectors retain their existing retry behavior.
+
+### Impact and risks
+
+Revalidating content adds a bounded pre-read and storage visibility checks. Input changes or expired records can prevent recovery. Source reads do not constitute another rule evaluation.
+
+### Alternatives
+
+Replaying from a record offset loses skipped checks and filtered records. Storing raw input or copying reports would introduce another retention boundary.
+
+### Validation
+
+Compare a 100-sample control with an abrupt exit after 67. Verify calls 61–100, sparse and empty outputs, mismatches, repeated rescue, and a lost terminal publication.
+
+### Implementation notes
+
+Review the schema, visibility timeout and the additional reads before adoption.
