@@ -30,6 +30,10 @@ import {
 import { Button } from "@/components/ui/button"
 import { Sheet, SheetContent, SheetTitle } from "@/components/ui/sheet"
 import { useIsMobile } from "@/hooks/use-mobile"
+import {
+  DemoInvestigation,
+  type InvestigationView,
+} from "@/components/product-guide/DemoInvestigation"
 import { useSpace } from "@/contexts/SpaceContext"
 import { useUser } from "@/contexts/UserContext"
 import { listModelConnections } from "@/features/model-connections/api"
@@ -184,6 +188,7 @@ type Transfer = {
   delivered?: string
 }
 type Actions = {
+  investigation?: InvestigationView
   selection?: Bounds & {
     scope: string
     failed: boolean
@@ -233,6 +238,15 @@ export function TraceAssistant({
   }, [source, items, masked, session])
   const mobile = useIsMobile()
   if (!user || currentSpace?.id !== props.spaceId) return null
+  if (source === "nativeSpans" && props.investigation)
+    return (
+      <DemoInvestigation
+        key={JSON.stringify([snapshotKey, masked])}
+        rows={rows}
+        exercise={props.investigation}
+        onInspect={props.onInspect}
+      />
+    )
   const canAsk =
     currentSpace.permissions.includes("telemetry.trace.read") &&
     currentSpace.permissions.includes("diagnosis.execute") &&

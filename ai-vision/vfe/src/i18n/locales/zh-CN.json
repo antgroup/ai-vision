@@ -7830,6 +7830,22 @@
     }
   },
   "productGuide": {
+    "investigation": {
+      "title": "用 AVA 排查工具调用",
+      "side": "Trace {{side}}",
+      "askB": "向 AVA 提问。回答仅依据当前加载的调用记录，无需连接模型。",
+      "askA": "再次提出相同的问题。这次 AVA 只分析 Trace A 的调用。",
+      "ask": "哪些工具失败了？",
+      "open": "打开引用的调用，检查状态和返回结果。",
+      "inspect": "核对原始结果后，在 Trace A 中提出相同的问题。",
+      "compare": "在 Trace A 中对照检查。",
+      "repeat": "对比两次回答。也可以在自己的项目中打开 Trace 助手，使用本地分析重复检查。",
+      "switch": "切换到 Trace A",
+      "skip": "跳过练习",
+      "continue": "继续引导",
+      "project": "在我的项目中尝试",
+      "retry": "本地分析失败，请重新提问或跳过练习。"
+    },
     "demo": {
       "entry": "用示例体验",
       "headerEntry": "演示示例",

@@ -208,6 +208,12 @@ test("empty space can collect, observe and diagnose demo traces without a model 
     }
     await traces.click()
     await demoRow.click()
+    await page
+      .getByRole("button", {
+        name: label("productGuide.investigation.skip"),
+        exact: true,
+      })
+      .click()
   }
   await next.click()
   await expect(card).toContainText(label("productGuide.steps.overview"))

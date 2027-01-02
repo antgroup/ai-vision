@@ -1,5 +1,12 @@
 import { createContext, useContext } from "react"
+export type DemoExercise = {
+  traceB: string
+  traceA: string
+  resume: () => void
+  project: () => void
+}
 export type GuideControls = {
+  investigation?: DemoExercise
   active: boolean
   canBrowse: boolean
   canStartDemo: boolean
