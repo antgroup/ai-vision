@@ -15,6 +15,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 |---|---|---|
 | [execution-pipeline](execution-pipeline.md) | [task-runner/execution-pipeline@20261009-1800](execution-pipeline.md#task-runner-execution-pipeline20261009-1800) | [task-runner/execution-pipeline@20261009-1800](execution-pipeline.md#task-runner-execution-pipeline20261009-1800) |
 | [execution-result](execution-result.md) | [task-runner/execution-result@20260823-0234](execution-result.md#task-runner-execution-result20260823-0234) | [task-runner/execution-result@20260823-0234](execution-result.md#task-runner-execution-result20260823-0234) |
+| [judge-dispatch](judge-dispatch.md) | - | - |
 <!-- adr-index:end -->
 
 ## 相关跨对象决策
@@ -40,6 +41,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Executor → Task Runner | [executor/pre-evaluation@20260902-1729](../executor/pre-evaluation.md#executor-pre-evaluation20260902-1729) | pre-evaluate 支持诊断器局部跳过 |
 | Executor → Task Runner | [executor/pre-evaluation@20261010-0350](../executor/pre-evaluation.md#executor-pre-evaluation20261010-0350) | 保留局部预评估与完整材料门禁 |
 | Executor → Task Runner | [executor/sandbox-backend@20261102-1700](../executor/sandbox-backend.md#executor-sandbox-backend20261102-1700) | Custom Rule Sandbox Backend contract |
+| LLM Judge → Task Runner | [llm-judge/connection-admission@20270101-0611](../llm-judge/connection-admission.md#llm-judge-connection-admission20270101-0611) | Admit each attempt before reserving a request |
 | LLM Judge → Task Runner | [llm-judge/request-attempt-hooks@20261009-1945](../llm-judge/request-attempt-hooks.md#llm-judge-request-attempt-hooks20261009-1945) | LLM Judge 请求尝试 hooks：通用 Core 与可信有界执行 |
 | Sandbox Execution → Task Runner | [sandbox-execution/lifecycle@20261102-1700](../sandbox-execution/lifecycle.md#sandbox-execution-lifecycle20261102-1700) | Sandbox Execution contract |
 | Sandbox Execution → Task Runner | [sandbox-execution/lifecycle@20261102-1833](../sandbox-execution/lifecycle.md#sandbox-execution-lifecycle20261102-1833) | Clarify OpenShell workspace ownership and delete preconditions |
@@ -77,6 +79,7 @@ Worker 侧任务执行编排与终态收口。本文件维护对象范围；具�
 | Executor ↔ Task Runner | [executor/pre-evaluation@20260823-1933](../executor/pre-evaluation.md#executor-pre-evaluation20260823-1933) | pre-evaluate 以 DiagnosisResult 返回轻量终态 |
 | Executor ↔ Task Runner | [executor/pre-evaluation@20260902-1729](../executor/pre-evaluation.md#executor-pre-evaluation20260902-1729) | pre-evaluate 支持诊断器局部跳过 |
 | Executor ↔ Task Runner | [executor/pre-evaluation@20261010-0350](../executor/pre-evaluation.md#executor-pre-evaluation20261010-0350) | 保留局部预评估与完整材料门禁 |
+| LLM Judge ↔ Task Runner | [llm-judge/connection-admission@20270101-0611](../llm-judge/connection-admission.md#llm-judge-connection-admission20270101-0611) | Admit each attempt before reserving a request |
 | Task Stats ↔ Task Runner | [task-stats/metric-counters@20260823-1933](../task-stats/metric-counters.md#task-stats-metric-counters20260823-1933) | 直接按 Metric verdict 累计现有指标计数 |
 | Task Stats ↔ Task Runner | [task-stats/metric-counters@20260902-1729](../task-stats/metric-counters.md#task-stats-metric-counters20260902-1729) | 以 skipped 分离诊断器局部不适用目标 |
 | Task ↔ Task Runner | [task/execution-snapshot@20261009-1800](../task/execution-snapshot.md#task-execution-snapshot20261009-1800) | 创建 Task 时冻结有效执行定义与语义版本 |

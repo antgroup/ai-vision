@@ -13,6 +13,7 @@ LLM 评判请求和推理模式。本文件维护对象范围；具体决策按�
 <!-- adr-index:start -->
 | 决策主题 | 目标决策 | 当前已实施决策 |
 |---|---|---|
+| [connection-admission](connection-admission.md) | - | - |
 | [multimodal-message](multimodal-message.md) | [llm-judge/multimodal-message@20260826-1714](multimodal-message.md#llm-judge-multimodal-message20260826-1714) | [llm-judge/multimodal-message@20260826-1714](multimodal-message.md#llm-judge-multimodal-message20260826-1714) |
 | [request-attempt-hooks](request-attempt-hooks.md) | [llm-judge/request-attempt-hooks@20261021-0500](request-attempt-hooks.md#llm-judge-request-attempt-hooks20261021-0500) | [llm-judge/request-attempt-hooks@20261021-0500](request-attempt-hooks.md#llm-judge-request-attempt-hooks20261021-0500) |
 | [thinking-mode](thinking-mode.md) | [llm-judge/thinking-mode@20261021-0023](thinking-mode.md#llm-judge-thinking-mode20261021-0023) | [llm-judge/thinking-mode@20261021-0023](thinking-mode.md#llm-judge-thinking-mode20261021-0023) |
@@ -50,6 +51,7 @@ LLM 评判请求和推理模式。本文件维护对象范围；具体决策按�
 | Model Connection → LLM Judge | [model-connection/credential-handling@20261021-0005](../model-connection/credential-handling.md#model-connection-credential-handling20261021-0005) | Bind saved credentials to their connection endpoint during setup |
 | Model Connection → LLM Judge | [model-connection/diagnostic-validation@20261021-0500](../model-connection/diagnostic-validation.md#model-connection-diagnostic-validation20261021-0500) | Verify two bounded canonical text cases before choosing a diagnostic model |
 | Model Connection → LLM Judge | [model-connection/resource-contract@20260823-0234](../model-connection/resource-contract.md#model-connection-resource-contract20260823-0234) | 模型连接是独立的 Scope 资源 |
+| Task Runner → LLM Judge | [task-runner/judge-dispatch@20270101-0611](../task-runner/judge-dispatch.md#task-runner-judge-dispatch20270101-0611) | Bound scheduled Judge work by saved connection |
 | Task → LLM Judge | [task/attempt-ownership@20261009-1945](../task/attempt-ownership.md#task-attempt-ownership20261009-1945) | Task Attempt 所有权：通用 Core 与可信有界执行 |
 | Task → LLM Judge | [task/judge-request-budget@20261009-1945](../task/judge-request-budget.md#task-judge-request-budget20261009-1945) | Task Judge 请求预算：通用 Core 与可信有界执行 |
 | Task → LLM Judge | [task/judge-request-budget@20261028-1611](../task/judge-request-budget.md#task-judge-request-budget20261028-1611) | Reuse the durable request budget for one saved diagnoser |
@@ -64,4 +66,5 @@ LLM 评判请求和推理模式。本文件维护对象范围；具体决策按�
 | Model Connection ↔ LLM Judge | [model-connection/connectivity-probe@20261021-0051](../model-connection/connectivity-probe.md#model-connection-connectivity-probe20261021-0051) | Return bounded, credential-safe reasons for explicit connection test failures |
 | Model Connection ↔ LLM Judge | [model-connection/connectivity-probe@20261023-1225](../model-connection/connectivity-probe.md#model-connection-connectivity-probe20261023-1225) | Persist probe status only for the configuration actually tested |
 | Model Connection ↔ LLM Judge | [model-connection/diagnostic-validation@20261021-0500](../model-connection/diagnostic-validation.md#model-connection-diagnostic-validation20261021-0500) | Verify two bounded canonical text cases before choosing a diagnostic model |
+| Task Runner ↔ LLM Judge | [task-runner/judge-dispatch@20270101-0611](../task-runner/judge-dispatch.md#task-runner-judge-dispatch20270101-0611) | Bound scheduled Judge work by saved connection |
 <!-- adr-related:end -->

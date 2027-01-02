@@ -424,6 +424,19 @@ commit claim 后才 HTTP，网络期间不持锁。rescue/start 清 Stats 不清
 补账，新 claim 受 fence；dispatch intent/reservation 不等于 Provider receipt。first refusal 仅零历史 case
 SKIP，后续 refusal/审计故障 FAILED；finish 失败不能重发 HTTP 修账。
 
+Worker 以 Space UUID 和保存的模型连接 UUID 共享进程内 Judge 限流状态。每次 HTTP 尝试
+（含重试和归因）先按到达顺序等待，最长 30 秒，获准后才申请预算。收到 429 响应头即暂停
+该连接，按 Retry-After 的秒数或 HTTP 日期计时，缺失或无效时等待一秒。重叠的暂停只延长
+截止时间。已发出的请求可完成并记账。若在申请或派发记账期间限流，发送前再检查，已有
+预留仍计入保守上限，未取得的用量保持未知，不补发。默认并发为 4，暂停后从 1 恢复；
+每累计当前并发数个新的 2xx 响应提高一档，上限为 4。之前已在途的响应不能解除新一轮限流。
+
+Judge 专用线程池最多同时处理 64 个检查，每个连接最多占 16 个，包含排队和退避中的检查。
+规则继续使用原有线程池。队列满或等待超时按 judge_unavailable 处理，不额外申请额度。
+进程最多保留 256 个连接状态，达到上限时可回收暂停已结束超过一分钟的空闲状态。
+放弃 Runner 时唤醒等待者，在途请求仍按传输超时收尾。连接探测、Trial 和模型验证不参与此调度。
+不同 Worker 不共享限流状态。
+
 Task GET/List 只给 typed judge_request_summary 和 state，raw ledger 不回显。token aggregate 完整性由每字段
 known-attempt coverage 决定，未知与 0 分开，不改变 TaskStats/quality score。详见 [通用 Core](diagnoser/llm/general-core.md)。
 

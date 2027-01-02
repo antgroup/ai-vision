@@ -214,3 +214,38 @@ def test_retained_abi_budget_admission_is_explicit(budget_task, revision):
     else:
         assert ledger.reserve(uuid, worker, 1, "compatibility-case")
         assert ledger.summary(uuid).reserved_slots == 1
+
+
+def test_worker_admission_only_reserves_after_wait_and_before_transport(budget_task):
+    from threading import Event
+
+    from agentlens.infra.llm_judge.admission import ConnectionGate, JudgeAdmission, judge_scope
+
+    sf, uuid, worker = budget_task
+    ledger = TaskJudgeRequestLedger(sf)
+    hooks = ledger.bind(uuid, worker, 1, "same-case")
+    observed = []
+
+    def limited(request):
+        observed.append(ledger.summary(uuid).reserved_slots)
+        return httpx.Response(429, headers={"Retry-After": "30"}, json={})
+
+    gate = ConnectionGate(wait_seconds=0.02)
+    judge = LLMJudge(
+        "https://example.test/v1",
+        "dummy",
+        "fixture",
+        backoff_sec=0,
+        transport=httpx.MockTransport(limited),
+    )
+    try:
+        with judge_scope(JudgeAdmission(gate, Event())):
+            with pytest.raises(JudgeUnavailable) as unavailable:
+                judge.judge("fixture", attempts=hooks)
+            assert unavailable.value.observations[0]["http_status"] == 429
+            with pytest.raises(JudgeUnavailable):
+                judge.judge("queued", attempts=hooks)
+        assert observed == [1]
+        assert ledger.summary(uuid).reserved_slots == 1
+    finally:
+        judge.close()

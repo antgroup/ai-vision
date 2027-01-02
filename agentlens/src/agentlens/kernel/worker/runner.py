@@ -6,6 +6,8 @@ from collections import defaultdict
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
+from threading import Event
 from types import MappingProxyType
 from typing import cast
 
@@ -75,6 +77,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.judge_pool import WorkerJudgePool
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -106,6 +109,7 @@ DEFAULT_TIME_OFFSET = "1h"
 DEFAULT_GROUP_BATCH_SIZE = 10
 DEFAULT_PRE_EVALUATE_BATCH_SIZE = 100
 _DIAGNOSIS_POOL = ThreadPoolExecutor(max_workers=8, thread_name_prefix="diagnosis")
+_JUDGE_POOL = WorkerJudgePool()
 _ANSWER_PREVIEW = 500
 
 
@@ -470,9 +474,25 @@ class Runner:
         self._active_acc: _RunAcc | None = None
         self._execution_snapshot: dict | None = None
         self._native_sources: dict[str, NativeTraceSource] = {}
+        self._abandoned = Event()
 
     async def run(self, task_uuid: str) -> None:
-        await asyncio.to_thread(self._run_sync, task_uuid)
+        worker = asyncio.create_task(asyncio.to_thread(self._run_sync, task_uuid))
+        try:
+            await asyncio.shield(worker)
+        except asyncio.CancelledError:
+            self._abandoned.set()
+            # Do not close the Runner session under a still-running sync check.
+            while not worker.done():
+                try:
+                    await asyncio.shield(worker)
+                except asyncio.CancelledError:
+                    continue
+                except Exception:
+                    break
+            if not worker.cancelled():
+                worker.exception()
+            raise
 
     def _run_sync(self, task_uuid: str) -> None:
         if self.trace_deletion is None:
@@ -1245,6 +1265,8 @@ class Runner:
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
         prepared = prepared or self._prepare_executors(diagnosers)
         for value in eval_items:
+            if self._abandoned.is_set():
+                raise asyncio.CancelledError
             target = _coerce_evaluation_target(value)
             trace = target.trace
             source_missing = target.source_missing
@@ -1300,9 +1322,21 @@ class Runner:
                         )
                     )
                     continue
-                pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
-                )
+                connection = d.spec.get("model_connection_uuid")
+                if d.mode == DiagnoserMode.LLM and isinstance(connection, str) and connection:
+                    future = _JUDGE_POOL.submit(
+                        (d.space_uuid, connection),
+                        self._abandoned,
+                        partial(execute_with_applicability, executor, trace),
+                    )
+                    if future is None:
+                        unavailable = ExecutorFailure(
+                            "judge_unavailable", "Worker Judge queue full", {"judge_requests": []}
+                        )
+                        future = _completed_result_future(_failed_result(d, unavailable))
+                else:
+                    future = _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace)
+                pending.append((item, future))
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
             for item, future in pending:
@@ -1323,6 +1357,10 @@ class Runner:
                     result = _failed_result(d, exc)
                 results_by_diagnoser[d.uuid] = result
 
+            # Drain the whole group first, including in-flight observations.
+            # An abandoned group is not a completed evaluation sample.
+            if self._abandoned.is_set():
+                raise asyncio.CancelledError
             for item in prepared:
                 d = item["diagnoser"]
                 skip = full_trace_skips.get(d.uuid)
