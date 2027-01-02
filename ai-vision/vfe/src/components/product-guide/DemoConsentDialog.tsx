@@ -4,6 +4,7 @@ import {
   CircleDollarSign,
   CircleHelp,
   Database,
+  Eye,
   GitBranch,
   Play,
   Plug,
@@ -11,6 +12,7 @@ import {
   Sparkles,
 } from "lucide-react"
 import { useTranslation } from "react-i18next"
+import { useNavigate } from "react-router-dom"
 import {
   fetchNativeSessionList,
   fetchNativeTraceDetail,
@@ -28,6 +30,7 @@ import { api, ApiBusinessError, throwOnApiError } from "@/lib/api"
 import { getPresetTimeWindow } from "@/lib/timeFilter"
 import { buildTraceVerificationReport } from "@/pages/onboarding/traceVerificationReport"
 import { getCurrentLocale } from "@/i18n"
+import { PilotCapturePreview } from "./PilotCapturePreview"
 
 export interface DemoReceipt {
   agent_uuid: string
@@ -209,6 +212,8 @@ export function DemoConsentDialog({
   ) => Promise<void>
 }) {
   const { t } = useTranslation()
+  const navigate = useNavigate()
+  const [preview, setPreview] = useState(false)
   const radioGroup = useId()
   const request = useRef<AbortController | null>(null)
   const [scenario, setScenario] = useState<DemoScenario>("guided")
@@ -348,6 +353,24 @@ export function DemoConsentDialog({
     onClose()
   }
 
+  if (preview)
+    return (
+      <Dialog open onOpenChange={(open) => !open && close()}>
+        <PilotCapturePreview
+          onBack={() => setPreview(false)}
+          onSetup={() => {
+            close()
+            navigate(
+              `/access?tab=market&spaceId=${encodeURIComponent(spaceId)}`,
+              {
+                state: { pilotPreview: "codex" },
+              }
+            )
+          }}
+        />
+      </Dialog>
+    )
+
   return (
     <Dialog open onOpenChange={(open) => !open && close()}>
       <DialogContent
@@ -366,10 +389,26 @@ export function DemoConsentDialog({
           </DialogDescription>
         </DialogHeader>
         <div className="min-h-0 overflow-y-auto overscroll-contain p-1">
-          <fieldset disabled={status === "working"} className="min-w-0">
-            <legend className="mb-2 text-sm font-medium">
+          <div className="mb-2 flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span id={radioGroup} className="font-medium">
               {t("productGuide.demo.selectScenario")}
-            </legend>
+            </span>
+            <Button
+              variant="outline"
+              size="sm"
+              className="h-7 gap-1.5 px-2.5 text-xs"
+              disabled={status === "working"}
+              onClick={() => setPreview(true)}
+            >
+              <Eye className="size-3.5" aria-hidden="true" />
+              {t("productGuide.pilot.preview")}
+            </Button>
+          </div>
+          <fieldset
+            disabled={status === "working"}
+            className="min-w-0"
+            aria-labelledby={radioGroup}
+          >
             <div className="grid gap-2 sm:grid-cols-2">
               {demoScenarios.map(({ id, icon: Icon, featured }) => (
                 <label

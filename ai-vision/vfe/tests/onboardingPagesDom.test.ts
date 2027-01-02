@@ -326,6 +326,7 @@ async function fixture(
     "@tanstack/react-query": reactQuery,
     "react-i18next": { useTranslation: () => ({ t: i18n.t.bind(i18n), i18n }) },
     "react-router-dom": {
+      useLocation: () => ({ pathname: "/access", state: null }),
       useNavigate: () => (to: unknown) => {
         navigations.push(String(to))
       },

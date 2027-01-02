@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
+import { pilotPreview } from "../src/components/product-guide/pilotPreview.ts"
 import {
   agentOnboardingMetadata,
   agentRemovalHints,
@@ -309,7 +310,12 @@ test("shared clients require independent opt-ins when capture is omitted", () =>
             captureMessageContent: pilotSwitches(source, selected).capture,
           })!
           const merged = mergePilotConfig(
-            source, config, false, undefined, false, selected
+            source,
+            config,
+            false,
+            undefined,
+            false,
+            selected
           )
           const output = JSON.parse(merged.output)
           const globalOn = output.otlpTrace.captureMessageContent !== false
@@ -355,10 +361,7 @@ test("IDE-only imports keep IDE capture while adding a new shared client", () =>
       assert.equal(merged.agents[family.ide].captureMessageContent, true)
       assert.equal(merged.otlpTrace.captureMessageContent, true)
       if (selected === family.child) {
-        assert.equal(
-          merged.agents[family.child].captureMessageContent,
-          false
-        )
+        assert.equal(merged.agents[family.child].captureMessageContent, false)
       }
       const summary = pilotSummary(
         source,
@@ -368,7 +371,8 @@ test("IDE-only imports keep IDE capture while adding a new shared client", () =>
       )
       assert.equal(
         summary.changes.find(
-          (change) => change.label === (family.ide === "qoder" ? "Qoder" : "Cursor")
+          (change) =>
+            change.label === (family.ide === "qoder" ? "Qoder" : "Cursor")
         )?.action,
         "keepOn"
       )
@@ -385,15 +389,26 @@ test("Qoder opt-in starts capture without opting JetBrains in", () => {
       deploymentUrl: "https://aivision.example",
       captureMessageContent,
     })!
-    const merged = mergePilotConfig(source, config, false, undefined, captureMessageContent)
+    const merged = mergePilotConfig(
+      source,
+      config,
+      false,
+      undefined,
+      captureMessageContent
+    )
     const summary = pilotSummary(source, merged.output, "qoder", merged.kept)
-    assert.equal(summary.changes[0].action, captureMessageContent ? "start" : "keepOff")
+    assert.equal(
+      summary.changes[0].action,
+      captureMessageContent ? "start" : "keepOff"
+    )
     if (!captureMessageContent) continue
     for (const text of [config, merged.output]) {
       const saved = JSON.parse(text)
       assert.equal(saved.otlpTrace.captureMessageContent, true)
       assert.equal(saved.agents.qoder.captureMessageContent, true)
-      assert.deepEqual(saved.agents["qoder-idea"], { captureMessageContent: false })
+      assert.deepEqual(saved.agents["qoder-idea"], {
+        captureMessageContent: false,
+      })
       assertQoderIdeaContentSuppressed(
         applyPilotV1240ContentPolicy(qoderIdeaRecord(), saved.agents)
       )
@@ -820,13 +835,24 @@ test("reimporting Qoder protection does not imply JetBrains onboarding", () => {
   })!
   const saved = mergePilotConfig(source, source)
   assert.equal(saved.changed, false)
-  assert.deepEqual(pilotSummary(source, saved.output, "qoder", saved.kept).changes, [
-    { label: "Qoder", action: "keepOn", moved: false },
-  ])
+  assert.deepEqual(
+    pilotSummary(source, saved.output, "qoder", saved.kept).changes,
+    [{ label: "Qoder", action: "keepOn", moved: false }]
+  )
   const config = pilotConfiguration({ ...codex, agentId: "qoder-idea" })!
-  const added = mergePilotConfig(saved.output, config, false, undefined, false, "qoder-idea")
+  const added = mergePilotConfig(
+    saved.output,
+    config,
+    false,
+    undefined,
+    false,
+    "qoder-idea"
+  )
   const summary = pilotSummary(saved.output, added.output, "qoder", added.kept)
-  assert.equal(summary.changes.find(({ label }) => label === "Qoder (JetBrains)")?.action, "addOff")
+  assert.equal(
+    summary.changes.find(({ label }) => label === "Qoder (JetBrains)")?.action,
+    "addOff"
+  )
 })
 
 test("adding Codex preserves legacy Qoder when global capture is already on", () => {
@@ -1319,4 +1345,36 @@ test("the Pilot installers and packages follow the latest GitHub release", () =>
       `-PackageUrl "${latest}/loongsuite-pilot.zip"`
     )
   )
+})
+
+test("the Codex demo projects only the generated policy and synthetic task", () => {
+  for (const enabled of [false, true]) {
+    const sample = pilotPreview(enabled)
+    assert.ok(sample)
+    const reference = JSON.parse(
+      pilotConfiguration({
+        agentId: "codex",
+        projectUuid: "00000000-0000-0000-0000-000000000000",
+        projectKey: "<PROJECT_KEY>",
+        deploymentUrl: "https://example.invalid",
+        captureMessageContent: enabled,
+      })!
+    )
+    assert.equal(sample.client, reference.agents.codex.captureMessageContent)
+    assert.equal(sample.exporter, reference.otlpTrace.captureMessageContent)
+    assert.equal(sample.client, enabled)
+    assert.equal(sample.exporter, enabled)
+    assert.equal(sample.tool, "read_file")
+    assert.equal(sample.durationMs, 42)
+    assert.equal(sample.status, "OK")
+    assert.deepEqual(
+      sample.content,
+      enabled ? { arguments: { path: "VERSION" }, result: "1.8.0" } : null
+    )
+    assert.doesNotMatch(
+      JSON.stringify(sample),
+      /Basic |PROJECT_KEY|headers|endpoint|example\.invalid/
+    )
+  }
+  assert.deepEqual(pilotPreview(), pilotPreview(false))
 })

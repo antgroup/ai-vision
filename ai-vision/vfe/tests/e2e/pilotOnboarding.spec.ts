@@ -12,8 +12,13 @@ const spaceKey = "synthetic-pilot-ui-key"
 const deploymentUrl = "https://aivision.example.invalid"
 const text = (key: string) => uiText("en-US", key)
 
-async function openPilotMarket(page: Page, liveCatalog = false) {
-  await prepare(page)
+async function openPilotMarket(
+  page: Page,
+  liveCatalog = false,
+  previewLanguage?: string,
+  hasProject = false
+) {
+  await prepare(page, previewLanguage)
   await page.addInitScript(() => {
     Object.defineProperty(navigator, "userAgentData", {
       value: { platform: "Linux" },
@@ -27,10 +32,10 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
   await page.setViewportSize({ width: 390, height: 844 })
   const mutations: unknown[] = []
   const traceScopes: unknown[] = []
-  let created = false
+  let created = hasProject
   const state = {
     removed: false,
-    connected: false,
+    connected: hasProject,
     privateEncryptionAvailable: true,
   }
   const variantProjects = new Map<
@@ -121,7 +126,11 @@ async function openPilotMarket(page: Page, liveCatalog = false) {
             status: 1,
             gmt_create: "2026-12-08T00:00:00Z",
             role: 1,
-            permissions: ["agent.manage", "agent.ingest_token.mint"],
+            permissions: [
+              "agent.manage",
+              "agent.ingest_token.mint",
+              ...(previewLanguage ? ["diagnosis.execute"] : []),
+            ],
             collaboration_enabled: true,
           },
         ],
@@ -636,14 +645,8 @@ test("importing a mixed Cursor policy preserves both clients in either order", a
 test("switching from a shared child client to the IDE preserves capture", async ({
   page,
 }) => {
-  const {
-    card,
-    guide,
-    reveal,
-    copyConfig,
-    captureContent,
-    pilotCredential,
-  } = await openPilotMarket(page)
+  const { card, guide, reveal, copyConfig, captureContent, pilotCredential } =
+    await openPilotMarket(page)
   const families = [
     {
       card: "Cursor / Cursor CLI",
@@ -681,9 +684,9 @@ test("switching from a shared child client to the IDE preserves capture", async 
         mimeType: "application/json",
         buffer: Buffer.from(value),
       })
-      await expect(
-        guide.getByText("config.json", { exact: true })
-      ).toHaveCount(2)
+      await expect(guide.getByText("config.json", { exact: true })).toHaveCount(
+        2
+      )
     }
   }
 
@@ -736,7 +739,9 @@ test("omitted capture stays off for unchecked and hidden switches", async ({
     await openPilotMarket(page)
   for (const app of ["qoder", "doubao-work"]) {
     const hidden = app === "doubao-work"
-    await card(hidden ? "Doubao" : "Qoder").getByRole("button").click()
+    await card(hidden ? "Doubao" : "Qoder")
+      .getByRole("button")
+      .click()
     if (hidden) await windows.click()
     await guide
       .getByRole("button", {
@@ -777,7 +782,9 @@ test("omitted capture stays off for unchecked and hidden switches", async ({
         .locator("pre code")
         .filter({ hasText: '"otlpTrace"' })
       if (!(await preview.isVisible()))
-        await guide.getByText(text("pilotMerge.preview"), { exact: true }).click()
+        await guide
+          .getByText(text("pilotMerge.preview"), { exact: true })
+          .click()
       await expect(preview).toBeVisible()
       await copyConfig.click()
       const copied = JSON.parse(
@@ -787,12 +794,13 @@ test("omitted capture stays off for unchecked and hidden switches", async ({
       expect(copied.agents[app].captureMessageContent).toBe(false)
       expect(copied.otlpTrace.captureMessageContent).toBe(false)
       await expect(guide.getByTestId("pilot-summary")).toContainText(
-        text(method === "explicit" ? "pilotMerge.stop" : "pilotMerge.keepOff").replace(
-          "{{app}}",
-          hidden ? "Doubao Work" : "Qoder"
-        )
+        text(
+          method === "explicit" ? "pilotMerge.stop" : "pilotMerge.keepOff"
+        ).replace("{{app}}", hidden ? "Doubao Work" : "Qoder")
       )
-      await guide.getByRole("button", { name: text("pilotMerge.clear") }).click()
+      await guide
+        .getByRole("button", { name: text("pilotMerge.clear") })
+        .click()
     }
     await page.keyboard.press("Escape")
   }
@@ -855,9 +863,9 @@ test("IDE-only imports keep IDE capture while adding a shared client", async ({
         mimeType: "application/json",
         buffer: Buffer.from(value),
       })
-      await expect(
-        guide.getByText("config.json", { exact: true })
-      ).toHaveCount(2)
+      await expect(guide.getByText("config.json", { exact: true })).toHaveCount(
+        2
+      )
     }
     const previewDetails = guide
       .locator("details")
@@ -871,9 +879,7 @@ test("IDE-only imports keep IDE capture while adding a shared client", async ({
     const clients = guide.getByRole("group", { name: family.group })
     const summary = guide.getByTestId("pilot-summary")
     await card(family.card).getByRole("button").click()
-    await clients
-      .getByRole("button", { name: family.ide, exact: true })
-      .click()
+    await clients.getByRole("button", { name: family.ide, exact: true }).click()
     await guide
       .getByRole("button", { name: text("agentAccess.createManualProject") })
       .click()
@@ -1764,3 +1770,147 @@ test("Pilot-covered Agents offer the shared Pilot guide without a native install
   await expect(page.getByText("Antigravity", { exact: true })).toBeVisible()
   await expect(page.getByText("Antigravity CLI", { exact: true })).toBeVisible()
 })
+
+for (const [language, width] of [
+  ["zh-CN", 1440],
+  ["en-US", 1090],
+  ["ja-JP", 390],
+] as const) {
+  test(
+    "preview Codex capture without setup " + language,
+    async ({ page }, info) => {
+      const existing = language === "en-US"
+      const { mutations, guide, dialog } = await openPilotMarket(
+        page,
+        false,
+        language,
+        existing
+      )
+      if (language === "zh-CN") await page.goto("/dashboard?spaceId=space-a")
+      await page.setViewportSize({ width, height: width === 390 ? 844 : 960 })
+      if (language === "ja-JP")
+        await page.evaluate(() =>
+          document.documentElement.classList.add("dark")
+        )
+      const label = (key: string) => uiText(language, key)
+      const demo = page.getByRole("button", {
+        name: label("productGuide.demo.headerEntry"),
+        exact: true,
+      })
+      await demo.click()
+      await expect(dialog.getByRole("radio")).toHaveCount(9)
+      const shot = (name: string) =>
+        page.screenshot({
+          path: info.outputPath(name + "-" + language + ".png"),
+          animations: "disabled",
+        })
+      await shot("examples")
+      const preview = dialog.getByRole("button", {
+        name: label("productGuide.pilot.preview"),
+      })
+      const toggle = dialog.getByRole("checkbox", {
+        name: label("pilotOnboarding.codex.captureContent"),
+      })
+      const settings = async (enabled: boolean) => {
+        await expect(toggle).toBeChecked({ checked: enabled })
+        for (const path of ["agents.codex", "otlpTrace"]) {
+          const row = dialog
+            .getByText(path + ".captureMessageContent", { exact: true })
+            .locator("..")
+          await expect(row.locator("dd")).toHaveText(String(enabled))
+        }
+        await expect(dialog).toContainText("read_file")
+        await expect(dialog).toContainText("42 ms")
+        await expect(dialog).toContainText("OK")
+        await expect(dialog).not.toContainText(
+          /PROJECT_KEY|Basic |example\.invalid|synthetic-pilot-ui-key/
+        )
+        await expect(dialog).toContainText(
+          label("productGuide.pilot.simulated")
+        )
+        await expect(dialog).toContainText(label("productGuide.pilot.verify"))
+        for (const value of [
+          label("productGuide.pilot.prompt"),
+          '{"path":"VERSION"}',
+          "1.8.0",
+          label("productGuide.pilot.reply").replace("{{version}}", "1.8.0"),
+        ]) {
+          await expect(dialog.getByText(value, { exact: true })).toHaveCount(
+            enabled ? 1 : 0
+          )
+        }
+        expect(
+          await dialog.evaluate((el) => el.scrollWidth <= el.clientWidth + 1)
+        ).toBe(true)
+      }
+      const requests: string[] = []
+      page.on("request", (request) => {
+        const { pathname } = new URL(request.url())
+        if (pathname.startsWith("/api/")) requests.push(pathname)
+      })
+      await preview.focus()
+      await page.keyboard.press("Enter")
+      await settings(false)
+      await shot("off")
+      await toggle.focus()
+      await page.keyboard.press("Space")
+      await settings(true)
+      await shot("on")
+      await toggle.uncheck()
+      await settings(false)
+      await toggle.check()
+      await dialog.getByRole("button", { name: label("common.back") }).click()
+      await expect(dialog.getByRole("radio").first()).toBeChecked()
+      await preview.click()
+      await settings(false)
+      await toggle.check()
+      await page.keyboard.press("Escape")
+      await expect(dialog).toHaveCount(0)
+      await expect(demo).toBeFocused()
+      await demo.click()
+      await preview.click()
+      await settings(false)
+      await toggle.check()
+      expect(requests).toEqual([])
+      expect(mutations).toEqual([])
+      await dialog
+        .getByRole("button", { name: label("productGuide.pilot.setup") })
+        .click()
+      await expect(guide).toBeVisible()
+      if (existing) {
+        await expect(
+          guide.getByRole("checkbox", {
+            name: label("pilotOnboarding.codex.captureContent"),
+          })
+        ).not.toBeChecked()
+      } else await expect(guide.getByRole("checkbox")).toHaveCount(0)
+      await expect(
+        guide.getByRole("button", {
+          name: label(
+            existing
+              ? "agentAccess.viewProjectCredential"
+              : "agentAccess.createManualProject"
+          ),
+        })
+      ).toBeVisible()
+      await expect(page).toHaveURL(
+        (url) =>
+          url.pathname === "/access" &&
+          url.searchParams.get("tab") === "market" &&
+          url.searchParams.get("spaceId") === "space-a"
+      )
+      expect(
+        requests.filter((path) =>
+          /credential|ingest.token|onboarding\/demo|\/agents\/create/.test(path)
+        )
+      ).toEqual([])
+      expect(mutations).toEqual([])
+      await shot("wizard")
+      await page.keyboard.press("Escape")
+      await expect(dialog).toHaveCount(0)
+      await page.reload()
+      await expect(demo).toBeVisible()
+      await expect(dialog).toHaveCount(0)
+    }
+  )
+}
