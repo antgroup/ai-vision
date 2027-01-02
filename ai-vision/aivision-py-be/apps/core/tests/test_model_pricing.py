@@ -150,6 +150,51 @@ class PricingApiTests(TestCase):
         self.assertIn('tariff', next(price for price in pricing.get_space_model_prices(self.space)
                                     if price['provider'] == 'image-supplier'))
 
+    def test_import_batches_rule_queries_for_preview_and_save(self):
+        from django.db import connection
+        from django.test.utils import CaptureQueriesContext
+        from apps.core.models import ModelPricingRule
+
+        rules = [{**self.body, 'model': f'route-{i}'} for i in range(100)]
+        for preview in (True, False):
+            with self.subTest(preview=preview):
+                with CaptureQueriesContext(connection) as queries:
+                    response = self.client.post(self.base + '/rules/import', {
+                        'format': 'json', 'document': json.dumps({'rules': rules}), 'preview': preview,
+                    }, format='json')
+                self.assertEqual(response.status_code, 200, response.data)
+                statements = [q for q in queries if ModelPricingRule._meta.db_table in q['sql']]
+                # Allow the backend to split inserts, but never query once per rule.
+                self.assertGreater(len(statements), 0)
+                self.assertLessEqual(len(statements), 6)
+                rows = response.data['data']['rules']
+                self.assertEqual([r['model'] for r in rows], [r['model'] for r in rules])
+                stored = ModelPricingRule.objects.filter(space=self.space).values_list('uuid', flat=True)
+                self.assertCountEqual(stored, [] if preview else [r['uuid'] for r in rows])
+
+    def test_import_reports_first_conflict_and_rolls_back_earlier_batches(self):
+        from apps.core.models import ModelPricingRule
+
+        existing = {**self.body, 'model': 'existing'}
+        self.assertEqual(self.client.post(self.base + '/rules', existing, format='json').status_code, 200)
+        duplicate = {**self.body, 'effectiveFrom': '2026-10-26T08:00:00+08:00'}
+        middle = [{**self.body, 'model': f'route-{i}'} for i in range(pricing.RULE_IMPORT_BATCH_SIZE)]
+        for preview in (True, False):
+            for rules, index in (
+                ([self.body, duplicate], 2),
+                ([self.body, existing], 2),
+                ([self.body, duplicate, {}], 2),
+                ([self.body, *middle, duplicate], len(middle) + 2),
+            ):
+                with self.subTest(preview=preview, size=len(rules), conflict=index):
+                    response = self.client.post(self.base + '/rules/import', {
+                        'format': 'json', 'document': json.dumps({'rules': rules}), 'preview': preview,
+                    }, format='json')
+                    self.assertEqual(response.status_code, 400, response.data)
+                    self.assertIn(f'Rule {index}: Deactivate the existing rule', response.data['message'])
+                    stored = ModelPricingRule.objects.filter(space=self.space).values_list('model', flat=True)
+                    self.assertEqual(list(stored), ['existing'])
+
     def test_supplier_conversion_is_bound_to_its_currency_even_with_overrides(self):
         def preview(defaults, **fields):
             rule = {key: value for key, value in self.body.items() if key != 'rates'}

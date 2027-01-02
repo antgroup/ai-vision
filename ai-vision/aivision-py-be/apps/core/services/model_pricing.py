@@ -22,6 +22,7 @@ import requests as http_requests
 import yaml
 from django.conf import settings
 from django.db import transaction
+from django.db.models import Count, Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -420,7 +421,7 @@ def create_rule(*, space, user, data):
                                get_snapshot=_current_snapshot)
 
 
-def _create_locked_rule(*, space, user, data, get_snapshot):
+def _create_locked_rule(*, space, user, data, get_snapshot, defer_insert=False):
     if not isinstance(data, dict):
         raise PricingValidationError('Rule must be an object')
     allowed = {'provider', 'model', 'kind', 'rates', 'effectiveFrom', 'catalogProvider', 'catalogModel', 'catalogSnapshot', 'estimateListPrice', 'tariff'}
@@ -450,7 +451,7 @@ def _create_locked_rule(*, space, user, data, get_snapshot):
         raise PricingValidationError(
             'effectiveFrom must be an explicit ISO timestamp with timezone'
         )
-    if ModelPricingRule.objects.filter(space=space, provider=provider, model=model, kind=kind,
+    if not defer_insert and ModelPricingRule.objects.filter(space=space, provider=provider, model=model, kind=kind,
             effective_from=effective, gmt_deleted__isnull=True).exists():
         raise PricingRuleConflict(
             'Deactivate the existing rule for this model, kind and effective time before replacing it'
@@ -502,7 +503,9 @@ def _create_locked_rule(*, space, user, data, get_snapshot):
             )
         rates = candidate['rates']
         catalog_snapshot = snapshot.snapshot_id
-    return ModelPricingRule.objects.create(space=space, creator=user, provider=provider, model=model, kind=kind,
+    # A batch checks for conflicts inside its savepoint after the insert.
+    create = ModelPricingRule if defer_insert else ModelPricingRule.objects.create
+    return create(space=space, creator=user, provider=provider, model=model, kind=kind,
         effective_from=effective, rates=rates, estimate_list_price=estimate_list_price,
         catalog_provider=catalog_provider, catalog_model=catalog_model,
         catalog_snapshot=catalog_snapshot)
@@ -510,6 +513,8 @@ def _create_locked_rule(*, space, user, data, get_snapshot):
 
 MAX_RULE_IMPORT_BYTES = 1024 * 1024
 MAX_RULE_IMPORT_COUNT = 500
+# Bound the work replayed to locate the first bad row in an invalid import.
+RULE_IMPORT_BATCH_SIZE = 50
 
 
 def _unique_rule_mapping(pairs):
@@ -602,14 +607,31 @@ def parse_rule_import(data):
 
 
 @transaction.atomic
+def _insert_rule_batch(space, rows):
+    ModelPricingRule.objects.bulk_create(rows)
+    # Use the database's collation and timestamp precision for conflicts with
+    # both earlier rules and rows in this batch. Ignore unrelated legacy ties.
+    duplicates = ModelPricingRule.objects.filter(
+        space=space, gmt_deleted__isnull=True,
+        provider__in={row.provider for row in rows}, model__in={row.model for row in rows},
+    ).values('provider', 'model', 'kind', 'effective_from').annotate(
+        total=Count('pk'), incoming=Count('pk', filter=Q(pk__in=[row.pk for row in rows])),
+    ).filter(total__gt=1, incoming__gt=0)
+    if duplicates.exists():
+        transaction.set_rollback(True)
+        return False
+    return True
+
+
+@transaction.atomic
 def import_rules(*, space, user, data):
     rules, preview = parse_rule_import(data)
     space = _lock_pricing_space(space, user)
     # All catalog-backed rows in this transaction use the same immutable rates.
     get_snapshot = cache(_current_snapshot)
     reviewed = data.get('catalogSnapshot')
-    serialized = []
-    for index, rule in enumerate(rules, start=1):
+
+    def import_row(index, rule, *, defer_insert=False):
         try:
             if isinstance(rule, dict) and rule.get('kind') in ('alias', 'reference'):
                 pin = rule.get('catalogSnapshot')
@@ -618,13 +640,30 @@ def import_rules(*, space, user, data):
                 if not preview and not (reviewed or pin):
                     raise PricingValidationError('Preview catalog prices before importing')
                 rule = {**rule, 'catalogSnapshot': reviewed or pin}
-            saved = _create_locked_rule(space=space, user=user, data=rule, get_snapshot=get_snapshot)
-            serialized.append(serialize_rule(saved))
+            return _create_locked_rule(space=space, user=user, data=rule, get_snapshot=get_snapshot,
+                                       defer_insert=defer_insert)
         except PricingValidationError as exc:
             raise PricingValidationError(f'Rule {index}: {exc.public_message}') from None
+
+    saved = []
+    for start in range(0, len(rules), RULE_IMPORT_BATCH_SIZE):
+        batch = list(enumerate(rules[start:start + RULE_IMPORT_BATCH_SIZE], start=start + 1))
+        if len(batch) == 1:
+            saved.append(import_row(*batch[0]))
+            continue
+        try:
+            pending = [import_row(i, rule, defer_insert=True) for i, rule in batch]
+        except PricingValidationError:
+            # An earlier conflict may take precedence over this validation error.
+            pending = []
+        if pending and _insert_rule_batch(space, pending):
+            saved.extend(pending)
+        else:
+            # Replay only this batch to report the original first error and row number.
+            saved.extend(import_row(i, rule) for i, rule in batch)
     if preview:
         transaction.set_rollback(True)
-    return {'count': len(serialized), 'preview': preview, 'rules': serialized}
+    return {'count': len(saved), 'preview': preview, 'rules': [serialize_rule(row) for row in saved]}
 
 
 def get_space_model_prices(space):
