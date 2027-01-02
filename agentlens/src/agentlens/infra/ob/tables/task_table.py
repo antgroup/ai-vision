@@ -29,6 +29,7 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        progress=m.progress,
     )
 
 
@@ -61,6 +62,7 @@ class TaskTable:
             stats=t.stats,
             execution_snapshot=t.execution_snapshot,
             judge_request_ledger=t.judge_request_ledger,
+            progress=t.progress,
             gmt_create=now,
             gmt_modified=now,
             creator=t.creator,
@@ -262,6 +264,7 @@ class TaskTable:
                 started_at=now,
                 attempt=TaskModel.attempt + 1,
                 stats=None,
+                progress=None,
                 gmt_modified=now,
             )
         )
@@ -293,10 +296,32 @@ class TaskTable:
                 status=TaskStatus.PENDING.value,
                 worker=None,
                 started_at=None,
+                progress=None,
                 gmt_modified=datetime.now(),
             )
         )
         self.s.commit()
+
+    def update_progress(
+        self,
+        uuid: str,
+        worker: str,
+        attempt: int,
+        progress: dict,
+    ) -> bool:
+        """Fence: uuid + worker + attempt + RUNNING."""
+        r = self.s.execute(
+            update(TaskModel)
+            .where(
+                TaskModel.uuid == uuid,
+                TaskModel.worker == worker,
+                TaskModel.attempt == attempt,
+                TaskModel.status == TaskStatus.RUNNING.value,
+            )
+            .values(progress=progress, gmt_modified=datetime.now())
+        )
+        self.s.commit()
+        return r.rowcount > 0
 
     def mark_succeeded(
         self,
@@ -305,6 +330,7 @@ class TaskTable:
         attempt: int,
         msg_append: str = "",
         stats: TaskStats | None = None,
+        progress: dict | None = None,
     ) -> bool:
         """Fence: uuid + worker + attempt + RUNNING → SUCCEEDED."""
         require_current_trace_writers(self.s)
@@ -317,6 +343,8 @@ class TaskTable:
         }
         if stats is not None:
             values["stats"] = stats
+        if progress is not None:
+            values["progress"] = progress
         r = self.s.execute(
             update(TaskModel)
             .where(
@@ -337,6 +365,7 @@ class TaskTable:
         attempt: int,
         msg_append: str = "",
         stats: TaskStats | None = None,
+        progress: dict | None = None,
     ) -> bool:
         """Fence: uuid + worker + attempt + RUNNING → FAILED."""
         require_current_trace_writers(self.s)
@@ -349,6 +378,8 @@ class TaskTable:
         }
         if stats is not None:
             values["stats"] = stats
+        if progress is not None:
+            values["progress"] = progress
         r = self.s.execute(
             update(TaskModel)
             .where(
@@ -432,6 +463,7 @@ class TaskTable:
                 status=TaskStatus.PENDING.value,
                 worker=None,
                 stats=None,
+                progress=None,
                 msg=_append_expr("rescue: worker restarted"),
                 gmt_modified=now,
             )

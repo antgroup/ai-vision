@@ -285,6 +285,7 @@ class Runtime:
                     self_uuid=s.instance_uuid,
                     session_factory=self._sf,
                     trace_deletion=trace_deletion,
+                    progress_update_interval_sec=s.progress_update_interval_sec,
                 )
                 await runner.run(task_uuid)
             finally:

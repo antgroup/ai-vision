@@ -20,7 +20,18 @@ import { getCurrentLocale } from "@/i18n"
 import { cn } from "@/lib/utils"
 
 import { listTasks, toTaskRecord } from "../diagnoseApi"
-import type { JobDTO, TaskRecord, TaskStats, TaskStatus } from "../types"
+import {
+  HISTORY_LIVE_POLL_INTERVAL_MS,
+  isActiveTaskStatus,
+  isProgressStale,
+} from "../taskProgress"
+import type {
+  JobDTO,
+  TaskProgressDTO,
+  TaskRecord,
+  TaskStats,
+  TaskStatus,
+} from "../types"
 import { TaskDetailDialog } from "./TaskDetailDialog"
 import { TaskOutcomeContent } from "./TaskOutcomeContent"
 
@@ -117,7 +128,9 @@ export function ExecutionHistoryDrawer({
     refetchInterval: (q) => {
       if (q.state.error) return false
       const items = q.state.data?.items ?? []
-      return items.some((task) => isUnfinished(task.status)) ? 10_000 : false
+      return items.some((task) => isActiveTaskStatus(task.status))
+        ? HISTORY_LIVE_POLL_INTERVAL_MS
+        : false
     },
   })
 
@@ -324,17 +337,10 @@ export function ExecutionHistoryDrawer({
                           <td className="px-3 py-2 whitespace-nowrap">
                             <TaskStatusText
                               status={task.status}
-                              message={
-                                tasksQuery.isFetching ? undefined : task.msg
-                              }
-                              stats={
-                                tasksQuery.isFetching ? undefined : task.stats
-                              }
-                              metadata={
-                                tasksQuery.isFetching
-                                  ? undefined
-                                  : task.definitionMetadata
-                              }
+                              message={task.msg}
+                              stats={task.stats}
+                              progress={task.progress}
+                              metadata={task.definitionMetadata}
                               sourceDataDeleted={task.sourceDataDeleted}
                             />
                           </td>
@@ -391,12 +397,14 @@ export function TaskStatusText({
   status,
   message,
   stats,
+  progress,
   metadata,
   sourceDataDeleted,
 }: {
   status: TaskStatus
   message?: string | null
   stats?: TaskStats | null
+  progress?: TaskProgressDTO | null
   metadata?: TaskRecord["definitionMetadata"]
   sourceDataDeleted?: boolean
 }) {
@@ -428,14 +436,28 @@ export function TaskStatusText({
     },
   }[status]
 
-  const content = (
-    <span
-      className={cn(
-        "inline-flex h-5 items-center rounded-full px-2 text-xs font-medium",
-        config.cls
+  const inlineProgress = status === "running" && progress && (
+    <span className="ml-2 font-mono text-xs text-muted-foreground tabular-nums">
+      {`${progress.samples.completed}/${progress.samples.total ?? "—"}`}
+      {isProgressStale({ status, progress }) && (
+        <span className="ml-1.5 font-sans text-[var(--color-warning)]">
+          · {t("diagnose.job.progress.staleBadge")}
+        </span>
       )}
-    >
-      {config.label}
+    </span>
+  )
+
+  const content = (
+    <span className="inline-flex items-center">
+      <span
+        className={cn(
+          "inline-flex h-5 items-center rounded-full px-2 text-xs font-medium",
+          config.cls
+        )}
+      >
+        {config.label}
+      </span>
+      {inlineProgress}
     </span>
   )
 
@@ -482,10 +504,6 @@ function historyWindow(timeRange: TimeRange) {
     startTime: start.toISOString(),
     endTime: now.toISOString(),
   }
-}
-
-function isUnfinished(status: TaskStatus): boolean {
-  return status === "pending" || status === "dispatched" || status === "running"
 }
 
 function formatAbsoluteTime(iso: string): string {

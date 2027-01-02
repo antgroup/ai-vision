@@ -1600,6 +1600,68 @@
         "deleteSuccess": "Task deleted",
         "loadFailed": "Task does not exist or is invalid"
       },
+      "progress": {
+        "liveTitle": "Live Execution Progress",
+        "completedTitle": "Execution Timing Breakdown",
+        "attemptBadge": "Attempt #{{attempt}}",
+        "lastUpdated": "Updated {{time}}",
+        "staleBadge": "Stale progress",
+        "staleNotice": "No progress update has been received for over {{seconds}} s. The worker may be stalled or waiting on a slow dependency.",
+        "reconnecting": "Connection interrupted while polling live progress. Showing the last valid snapshot and retrying.",
+        "bottleneckTitle": "Primary bottleneck",
+        "bottleneckStageDetail": "{{duration}} wall time ({{share}}% of stage wall time)",
+        "bottleneckEvaluatorDetail": "{{duration}} cumulative work ({{share}}% of evaluator work)",
+        "samplesTitle": "Samples (Traces)",
+        "samplesDetail": "{{inProgress}} in progress · {{failed}} failed",
+        "checksTitle": "Checks (Trace × Evaluator)",
+        "checksDetail": "{{evaluated}} evaluated · {{skipped}} skipped · {{failed}} failed · {{inProgress}} active",
+        "timingTitle": "Wall vs. Cumulative Time",
+        "wallTime": "Wall: {{value}}",
+        "cumulativeWork": "Work: {{value}}",
+        "parallelismHint": "{{ratio}}× cumulative-to-wall ratio (parallel work sums across concurrent evaluators)",
+        "throughputTitle": "Recent Throughput ({{seconds}}s window)",
+        "samplesPerSec": "{{rate}} samples/s",
+        "checksPerSec": "{{rate}} checks/s",
+        "scoringIsolationNote": "Quality scores and trends use only final statistics after task completion.",
+        "stageBreakdownTitle": "Stage Timings",
+        "evaluatorBreakdownTitle": "Evaluator Timings",
+        "activeBadge": "Active",
+        "slowestBadge": "Slowest",
+        "inProgressCount": "{{count}} active",
+        "skippedShort": "skipped",
+        "failedShort": "failed",
+        "columns": {
+          "stage": "Stage",
+          "evaluator": "Evaluator",
+          "checks": "Checks",
+          "wall": "Wall time",
+          "cumulative": "Cumulative work",
+          "count": "Ops",
+          "avg": "Avg",
+          "max": "Max",
+          "share": "Share"
+        },
+        "modes": {
+          "rule": "Rule",
+          "llm": "LLM"
+        },
+        "phases": {
+          "initializing": "Initializing",
+          "selecting_traces": "Selecting traces",
+          "pre_evaluating": "Pre-evaluating",
+          "hydrating_traces": "Fetching traces",
+          "evaluating": "Evaluating",
+          "completed": "Completed",
+          "failed": "Failed"
+        },
+        "stages": {
+          "trace_retrieval": "Trace retrieval",
+          "pre_evaluation": "Pre-evaluation",
+          "trace_projection": "Trace projection",
+          "evaluator_execution": "Evaluator execution",
+          "record_persistence": "Record persistence"
+        }
+      },
       "detail": {
         "title": "Job Detail",
         "open": "View Detail",

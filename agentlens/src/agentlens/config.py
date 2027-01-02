@@ -135,6 +135,12 @@ class Settings(SandboxInputSettings):
     task_retention_days: int = Field(30, ge=1, alias="TASK_RETENTION_DAYS")
     task_cleanup_interval_sec: float = Field(600, gt=0, alias="TASK_CLEANUP_INTERVAL_SEC")
     task_cleanup_batch_size: int = Field(1000, ge=1, alias="TASK_CLEANUP_BATCH_SIZE")
+    progress_update_interval_sec: float = Field(
+        2.0, gt=0, alias="TASK_PROGRESS_UPDATE_INTERVAL_SEC"
+    )
+    progress_stale_threshold_sec: float = Field(
+        60.0, gt=0, alias="TASK_PROGRESS_STALE_THRESHOLD_SEC"
+    )
     master_execute_tasks: bool = Field(False, alias="MASTER_EXECUTE_TASKS")
     master_execute_concurrency: int = Field(10, ge=1, alias="MASTER_EXECUTE_CONCURRENCY")
     worker_execute_concurrency: int = Field(10, ge=1, alias="WORKER_EXECUTE_CONCURRENCY")
@@ -217,6 +223,8 @@ class Settings(SandboxInputSettings):
             "task_retention_days": self.task_retention_days,
             "task_cleanup_interval_sec": self.task_cleanup_interval_sec,
             "task_cleanup_batch_size": self.task_cleanup_batch_size,
+            "progress_update_interval_sec": self.progress_update_interval_sec,
+            "progress_stale_threshold_sec": self.progress_stale_threshold_sec,
             "master_execute_tasks": self.master_execute_tasks,
             "master_execute_concurrency": self.master_execute_concurrency,
             "worker_execute_concurrency": self.worker_execute_concurrency,

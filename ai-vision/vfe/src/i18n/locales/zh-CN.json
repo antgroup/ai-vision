@@ -1595,6 +1595,68 @@
         "deleteSuccess": "执行记录已删除",
         "loadFailed": "执行记录不存在或已失效"
       },
+      "progress": {
+        "liveTitle": "实时执行进度",
+        "completedTitle": "执行阶段耗时明细",
+        "attemptBadge": "第 {{attempt}} 次尝试",
+        "lastUpdated": "更新于 {{time}}",
+        "staleBadge": "进度停滞",
+        "staleNotice": "超过 {{seconds}} 秒未收到进度更新，执行节点可能已卡住或正在等待慢依赖。",
+        "reconnecting": "实时进度轮询连接中断，当前保留最近一次有效快照并正在重连。",
+        "bottleneckTitle": "主要耗时瓶颈",
+        "bottleneckStageDetail": "墙钟耗时 {{duration}}（占阶段墙钟 {{share}}%）",
+        "bottleneckEvaluatorDetail": "累计工作耗时 {{duration}}（占评估器总耗时 {{share}}%）",
+        "samplesTitle": "样本进度（Trace）",
+        "samplesDetail": "进行中 {{inProgress}} · 失败 {{failed}}",
+        "checksTitle": "检查项进度（Trace × 诊断器）",
+        "checksDetail": "已评判 {{evaluated}} · 跳过 {{skipped}} · 失败 {{failed}} · 进行中 {{inProgress}}",
+        "timingTitle": "墙钟耗时与累计并行工时",
+        "wallTime": "墙钟：{{value}}",
+        "cumulativeWork": "累计工时：{{value}}",
+        "parallelismHint": "累计工时/墙钟比 {{ratio}}×（并发评估器工时会叠加，不等于实际等待时间）",
+        "throughputTitle": "近期吞吐（最近 {{seconds}} 秒窗口）",
+        "samplesPerSec": "{{rate}} 样本/秒",
+        "checksPerSec": "{{rate}} 检查/秒",
+        "scoringIsolationNote": "质量分与趋势仅在任务完成后依据最终统计计算，不受实时快照影响。",
+        "stageBreakdownTitle": "分阶段耗时",
+        "evaluatorBreakdownTitle": "分诊断器耗时",
+        "activeBadge": "执行中",
+        "slowestBadge": "最慢",
+        "inProgressCount": "{{count}} 进行中",
+        "skippedShort": "跳过",
+        "failedShort": "失败",
+        "columns": {
+          "stage": "阶段",
+          "evaluator": "诊断器",
+          "checks": "检查项",
+          "wall": "墙钟耗时",
+          "cumulative": "累计工时",
+          "count": "次数",
+          "avg": "平均",
+          "max": "最大",
+          "share": "占比"
+        },
+        "modes": {
+          "rule": "规则",
+          "llm": "LLM"
+        },
+        "phases": {
+          "initializing": "初始化中",
+          "selecting_traces": "筛选 Trace",
+          "pre_evaluating": "预评估中",
+          "hydrating_traces": "拉取 Trace",
+          "evaluating": "执行评估中",
+          "completed": "已完成",
+          "failed": "已失败"
+        },
+        "stages": {
+          "trace_retrieval": "Trace 获取",
+          "pre_evaluation": "预评估",
+          "trace_projection": "Trace 投影",
+          "evaluator_execution": "诊断器执行",
+          "record_persistence": "结果落库"
+        }
+      },
       "detail": {
         "title": "诊断任务详情",
         "desc": "查看诊断任务的完整配置",

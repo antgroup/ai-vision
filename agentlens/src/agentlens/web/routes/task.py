@@ -8,14 +8,31 @@ from agentlens.domain.enums import TaskStatus
 from agentlens.domain.errors import Conflict, NotFound, Validation
 from agentlens.domain.judge_usage import judge_request_summary
 from agentlens.domain.task import Task
+from agentlens.domain.task_progress_read import normalize_task_progress
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.service.execution_snapshot import snapshot_definitions
-from agentlens.web.deps import get_task_table
+from agentlens.web.deps import get_settings, get_task_table
 from agentlens.web.schemas.common import ListResponse
-from agentlens.web.schemas.task import TaskOut
+from agentlens.web.schemas.task import TaskOut, TaskProgressOut
 
 router = APIRouter(prefix="/api/v1", tags=["task"])
 TasksDep = Annotated[TaskTable, Depends(get_task_table)]
+
+
+def _progress_out(t: Task) -> TaskProgressOut | None:
+    raw = getattr(t, "progress", None)  # legacy Task-like objects may predate progress
+    if raw is None:
+        return None
+    normalized = normalize_task_progress(
+        raw,
+        task_status=t.status,
+        task_attempt=t.attempt,
+        stale_after_sec=get_settings().progress_stale_threshold_sec,
+    )
+    try:
+        return TaskProgressOut.model_validate(normalized) if normalized else None
+    except ValueError:
+        return None
 
 
 def _out(t: Task) -> TaskOut:
@@ -57,6 +74,7 @@ def _out(t: Task) -> TaskOut:
         attempt=t.attempt,
         msg=t.msg,
         stats=stats,
+        progress=_progress_out(t),
         source_data_deleted=bool(snapshot.get("source_data_deleted")),
         definition_source=definition_source,
         diagnoser_definitions=definitions,

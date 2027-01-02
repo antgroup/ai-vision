@@ -1021,11 +1021,12 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 **错误**：`404` job 不存在，`409` 冻结配置发生锁冲突，可重试，`422` job 已 disabled
 
-> **触发后动线（前端轮询，无新端点）**：拿到 `task_uuid` 后,每 3s 轮询 `GET /api/v1/task/{uuid}` 看 `status`：
+> **触发后动线（前端轮询，无新端点）**：拿到 `task_uuid` 后，轮询 `GET /api/v1/task/{uuid}` 查看 `status` 与 `progress`：
+> - `status=running` → 可展示实时样本/检查项进度、近期吞吐、墙钟/累计工时、阶段与评估器耗时及停滞提示；
 > - `status=succeeded` → 停止轮询并刷新 `/diagnosis-stats`；
-> - `status=failed` → 显示失败(`msg` 有错误信息)。
+> - `status=failed` → 显示失败（`msg` 有错误信息）。
 >
-> 不提供细粒度进度(无进度条)；GT 毫秒级完成,自定义 LLM 分钟级,轮询 `status` 即可。`stats` 字段契约见 §5。
+> `stats` 仅在终态一次性写入并用于质量分/趋势聚合；`progress` 仅用于执行观测，不参与评分。字段契约见 §5。
 
 ---
 
@@ -1074,6 +1075,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
       "attempt": 0,
       "msg": "",
       "stats": null,
+      "progress": null,
       "gmt_create": "2026-06-07T10:00:00+08:00",
       "gmt_modified": "2026-06-07T10:00:00+08:00"
     }
@@ -1116,13 +1118,21 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 > `name=task_stats` 的终态快照。DiagnosisRecord 使用 `name=diagnosis_record`，只用于 BadCase
 > 列表和详情。
 > 看板接受 `source + diagnosers` 及可选顶层 `selector`；其他结构不参与聚合。
-> （不提供 `progress` 评判进度字段——前端不做进度条,轮询 `status` 即可。）
+>
+> **`progress`**（可选，与终态 `stats` 严格隔离）：Runner 在 RUNNING 期间按 `TASK_PROGRESS_UPDATE_INTERVAL_SEC`（默认 2s）限频更新，并以 `uuid + worker + attempt + RUNNING` fence 拒绝旧 attempt 写入，终态随 CAS 原子落库。包含：
+> - `attempt`、`sequence`、`phase`、`started_at`、`updated_at`、`stale`、`stale_after_sec`（当 `status=running` 且距 `updated_at` 超过 `TASK_PROGRESS_STALE_THRESHOLD_SEC` 时 `stale=true`）；
+> - `samples`（Trace 维度 `total/completed/in_progress/failed`）与 `checks`（Trace × 诊断器维度 `total/completed/evaluated/skipped/failed/in_progress`）；
+> - `timing`（`wall_elapsed_ms` 墙钟耗时、`cumulative_work_ms` 累计并行工时、`parallelism_ratio`）；
+> - `throughput`（30s 滑动窗口 `samples_per_sec`、`checks_per_sec`）；
+> - `stages`（`trace_retrieval` / `pre_evaluation` / `trace_projection` / `evaluator_execution` / `record_persistence` 分阶段墙钟与累计耗时）、`evaluators`（分诊断器耗时、模式与公开 `model_name`）以及 `bottleneck`（自动识别主瓶颈阶段或评估器）。
+>
+> `progress` 不含凭据或原始 Trace 内容，旧 attempt 的进度在写入与读取两侧均会被忽略，且绝不影响质量分计算。
 
 ### GET /api/v1/task/{uuid}
 
-获取 Task 详情（前端触发后轮询此端点拿 `status`，见 §4 trigger 动线）。
+获取 Task 详情（前端触发后轮询此端点拿 `status` 与 `progress`，见 §4 trigger 动线）。
 
-**响应 200**：TaskOut（结构同上，含 `stats`）
+**响应 200**：TaskOut（结构同上，含 `stats` 与 `progress`）
 
 **错误**：`404`
 

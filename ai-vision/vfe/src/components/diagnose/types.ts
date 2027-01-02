@@ -127,6 +127,89 @@ export interface JobDTO {
   modifier: string | null
 }
 
+export type TaskStageName =
+  | "trace_retrieval"
+  | "pre_evaluation"
+  | "trace_projection"
+  | "evaluator_execution"
+  | "record_persistence"
+
+export interface TaskProgressDTO {
+  attempt: number
+  sequence: number
+  phase:
+    | "initializing"
+    | "selecting_traces"
+    | "pre_evaluating"
+    | "hydrating_traces"
+    | "evaluating"
+    | "completed"
+    | "failed"
+  started_at: string
+  updated_at: string
+  stale: boolean
+  stale_after_sec: number
+  samples: {
+    total: number | null
+    completed: number
+    in_progress: number
+    failed: number
+  }
+  checks: {
+    total: number | null
+    completed: number
+    evaluated: number
+    skipped: number
+    failed: number
+    in_progress: number
+  }
+  timing: {
+    wall_elapsed_ms: number
+    cumulative_work_ms: number
+    parallelism_ratio: number
+  }
+  throughput: {
+    window_sec: number
+    samples_per_sec: number
+    checks_per_sec: number
+  }
+  stages: {
+    stage: TaskStageName
+    wall_ms: number
+    cumulative_ms: number
+    count: number
+    avg_ms: number
+    max_ms: number
+    share_pct: number
+    active: boolean
+  }[]
+  evaluators: {
+    diagnoser_uuid: string
+    name: string
+    mode: DiagnoserEngine
+    model_name: string | null
+    completed: number
+    skipped: number
+    failed: number
+    in_progress: number
+    cumulative_ms: number
+    avg_ms: number
+    max_ms: number
+    share_pct: number
+  }[]
+  bottleneck: {
+    kind: "stage" | "evaluator"
+    stage: TaskStageName
+    diagnoser_uuid: string | null
+    label: string
+    mode: DiagnoserEngine | null
+    model_name: string | null
+    elapsed_ms: number
+    share_pct: number
+    stage_share_pct: number
+  } | null
+}
+
 export interface TaskDTO {
   source_data_deleted?: boolean
   quick_run?: QuickRunMetadata | null
@@ -142,6 +225,7 @@ export interface TaskDTO {
   attempt: number
   msg: string
   stats: TaskStats | null
+  progress?: TaskProgressDTO | null
   definition_source?: DiagnosisDefinitionSource
   diagnoser_definitions?: Record<string, DiagnosisDefinition>
   gmt_create: string
@@ -443,6 +527,7 @@ export interface TaskRecord {
   attempt: number
   msg: string
   stats: TaskStats | null
+  progress?: TaskProgressDTO | null
   definitionMetadata?: Pick<
     TaskDTO,
     "definition_source" | "diagnoser_definitions"

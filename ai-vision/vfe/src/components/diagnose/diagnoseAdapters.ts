@@ -357,6 +357,7 @@ export function toTaskRecord(dto: TaskDTO): TaskRecord {
     attempt: dto.attempt,
     msg: dto.msg,
     stats: dto.stats,
+    progress: dto.progress ?? null,
     definitionMetadata: {
       definition_source: dto.definition_source,
       diagnoser_definitions: dto.diagnoser_definitions,

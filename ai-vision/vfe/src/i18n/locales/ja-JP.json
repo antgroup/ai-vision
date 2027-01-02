@@ -1579,6 +1579,68 @@
         "deleteSuccess": "タスクを削除しました",
         "loadFailed": "タスクが存在しないか、無効です"
       },
+      "progress": {
+        "liveTitle": "リアルタイム実行進捗",
+        "completedTitle": "実行ステージ別の所要時間",
+        "attemptBadge": "試行 #{{attempt}}",
+        "lastUpdated": "更新: {{time}}",
+        "staleBadge": "進捗停滞",
+        "staleNotice": "{{seconds}} 秒以上進捗の更新がありません。Worker が停止しているか、低速な依存先を待機している可能性があります。",
+        "reconnecting": "進捗ポーリングの接続が中断されました。最後に取得した有効なスナップショットを表示し、再接続を試行しています。",
+        "bottleneckTitle": "主なボトルネック",
+        "bottleneckStageDetail": "実経過時間 {{duration}}（ステージ実時間の {{share}}%）",
+        "bottleneckEvaluatorDetail": "累計作業時間 {{duration}}（評価器作業時間の {{share}}%）",
+        "samplesTitle": "サンプル数（トレース）",
+        "samplesDetail": "処理中 {{inProgress}} ・ 失敗 {{failed}}",
+        "checksTitle": "チェック数（トレース × 診断器）",
+        "checksDetail": "評価済み {{evaluated}} ・ スキップ {{skipped}} ・ 失敗 {{failed}} ・ 実行中 {{inProgress}}",
+        "timingTitle": "実経過時間と累計並列作業時間",
+        "wallTime": "実経過: {{value}}",
+        "cumulativeWork": "累計作業: {{value}}",
+        "parallelismHint": "累計/実経過比 {{ratio}}×（並列実行された評価器の作業時間は合算されます）",
+        "throughputTitle": "直近のスループット（{{seconds}}秒ウィンドウ）",
+        "samplesPerSec": "{{rate}} サンプル/秒",
+        "checksPerSec": "{{rate}} チェック/秒",
+        "scoringIsolationNote": "品質スコアと推移はタスク完了後の最終統計のみを使用し、途中の進捗には影響されません。",
+        "stageBreakdownTitle": "ステージ別の所要時間",
+        "evaluatorBreakdownTitle": "診断器別の所要時間",
+        "activeBadge": "実行中",
+        "slowestBadge": "最遅",
+        "inProgressCount": "{{count}} 件実行中",
+        "skippedShort": "スキップ",
+        "failedShort": "失敗",
+        "columns": {
+          "stage": "ステージ",
+          "evaluator": "診断器",
+          "checks": "チェック",
+          "wall": "実経過時間",
+          "cumulative": "累計作業時間",
+          "count": "回数",
+          "avg": "平均",
+          "max": "最大",
+          "share": "割合"
+        },
+        "modes": {
+          "rule": "ルール",
+          "llm": "LLM"
+        },
+        "phases": {
+          "initializing": "初期化中",
+          "selecting_traces": "トレース抽出中",
+          "pre_evaluating": "事前評価中",
+          "hydrating_traces": "トレース取得中",
+          "evaluating": "評価実行中",
+          "completed": "完了",
+          "failed": "失敗"
+        },
+        "stages": {
+          "trace_retrieval": "トレース取得",
+          "pre_evaluation": "事前評価",
+          "trace_projection": "トレース投影",
+          "evaluator_execution": "診断器実行",
+          "record_persistence": "結果保存"
+        }
+      },
       "detail": {
         "title": "ジョブの詳細",
         "open": "詳細を表示",
