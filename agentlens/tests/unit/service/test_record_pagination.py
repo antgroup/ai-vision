@@ -1,6 +1,5 @@
 """直接执行列表 SQL，在多个批次间检查逻辑记录的完整性。"""
 
-import os
 import sqlite3
 from contextlib import closing
 
@@ -112,7 +111,6 @@ def test_crossing_a_cutoff_inside_one_uuid(monkeypatch):
         assert total == 1 and page[0].uuid == "R00002"
 
 
-@pytest.mark.skipif(os.getenv("RUN_RECORD_SCALE") != "1", reason="opt-in 100k scan")
 def test_complete_record_traversal():
     with closing(sqlite3.connect(":memory:")) as db:
         seed(db, 60_000, 40_000)
