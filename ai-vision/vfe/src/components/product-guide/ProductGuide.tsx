@@ -823,8 +823,9 @@ function GuideSession({
       next = "call"
     if (step === "call" && detail?.dataset.guideSelected) next = "inspect"
     if (
-      ["check", "inspect", "enhanced", "enhancedCall"].includes(step) &&
-      diagnosis
+      diagnosis &&
+      (["check", "inspect", "enhanced", "enhancedCall"].includes(step) ||
+        (exerciseEnabled && diagnosis.dataset.guideTrace === demo?.traceId))
     )
       next = "chooseDiagnoser"
     if (step === "chooseDiagnoser" && ruleSelected) next = "run"
