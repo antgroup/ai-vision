@@ -723,7 +723,8 @@ function ToolTable({
                             {tool.lastError ||
                               t("labs.mcp.topic.noErrorMessage")}
                           </p>
-                          {tool.lastErrorCall ? (
+                          {tool.lastErrorCall?.status === "error" &&
+                          hasCallReference(tool.lastErrorCall) ? (
                             <Link
                               className={CALL_LINK_CLASS}
                               to={mcpTraceHref(
@@ -819,6 +820,12 @@ function ToolTable({
         </div>
       ) : null}
     </div>
+  )
+}
+
+function hasCallReference(call: McpCallRef) {
+  return [call.traceId, call.spanId, call.agentProduct].every(
+    (value) => typeof value === "string" && value.trim().length > 0
   )
 }
 
@@ -1090,7 +1097,8 @@ function RecentCalls({
                 <span className="shrink-0 text-xs tabular-nums">
                   {formatMcpDuration(call.durationMs, t)}
                 </span>
-                {onSelectSpan && call.traceId === currentTraceId ? (
+                {!hasCallReference(call) ? null : onSelectSpan &&
+                  call.traceId === currentTraceId ? (
                   <button
                     type="button"
                     className={CALL_LINK_CLASS}

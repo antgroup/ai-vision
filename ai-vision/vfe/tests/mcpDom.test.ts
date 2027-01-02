@@ -6,6 +6,7 @@ import { JSDOM } from "jsdom"
 import { createInstance } from "i18next"
 import { act, createElement, type ComponentType, type ReactNode } from "react"
 import ts from "typescript"
+import { mcpFailures } from "../src/labs/mcp/mcpFailures.ts"
 
 const require = createRequire(import.meta.url)
 
@@ -109,6 +110,162 @@ test("MCP topic calls retain unknown measurements and explicit zero without fabr
     assert.match(dialog.textContent ?? "", /lookup-0/)
     assert.match(dialog.textContent ?? "", /lookup-1/)
     assert.doesNotMatch(dialog.textContent ?? "", /1970|NaN/)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP failures use known counts, stable ties, and a distinct remainder", () => {
+  const server = (serverId: string, errors?: number) => ({
+    serverId,
+    description: "",
+    sourceAgents: [],
+    health: "unknown" as const,
+    lastSeen: null,
+    stats: {
+      calls: 100,
+      errors,
+      errorRate: null,
+      calledToolCount: 1,
+      measuredCalls: null,
+      p50Ms: null,
+      p95Ms: null,
+    },
+  })
+  const overview = {
+    ...observation.overview,
+    calls: 500,
+    measuredCalls: null,
+    p50Ms: null,
+  }
+  const rows = [
+    server("z", 2),
+    server("a", 2),
+    server("other", 4),
+    server("A", 2),
+    server("empty", 0),
+  ]
+  const original = rows.slice()
+  const result = mcpFailures(rows, overview, false)
+  assert.deepEqual(result.rows, [
+    { serverId: "other", count: 4 },
+    { serverId: "A", count: 2 },
+    { serverId: "a", count: 2 },
+    { serverId: null, count: 2 },
+  ])
+  assert.deepEqual(rows, original)
+  assert.deepEqual(result, mcpFailures(rows.slice().reverse(), overview, false))
+  assert.equal(result.partial, true)
+  const legacy = [
+    server("missing"),
+    server("fraction", 0.8),
+    server("bogus", 101),
+    server("known", 7),
+  ]
+  assert.deepEqual(mcpFailures(legacy, { ...overview, errors: 8 }, false), {
+    rows: [
+      { serverId: "known", count: 7 },
+      { serverId: null, count: 1 },
+    ],
+    partial: true,
+    total: 8,
+  })
+  assert.deepEqual(mcpFailures([server("missing")], overview, false), {
+    rows: [],
+    partial: true,
+    total: 0,
+  })
+  assert.equal(mcpFailures([], overview, true).partial, true)
+})
+
+test("MCP summary ranks 8/100 ahead of 2/2 and never infers failures from rates", async () => {
+  const ui = await fixture(
+    "/labs/mcp?agent=ClaudeCode&spaceId=space-a&range=3h"
+  )
+  const { McpPage } = ui.load<{ McpPage: ComponentType }>(
+    "labs/mcp/McpPage.tsx"
+  )
+  const services = [
+    ["A", 100, 8],
+    ["B", 2, 2],
+    ["C", 200, 0],
+  ] as const
+  ui.setResponder(async (path) =>
+    path.includes("/observations?")
+      ? {
+          overview: {
+            ...observation.overview,
+            serverCount: 3,
+            calls: 302,
+            errors: 10,
+            errorRate: 10 / 302,
+          },
+          servers: services.map(([serverId, calls, errors]) => ({
+            serverId,
+            sourceAgents: ["ClaudeCode"],
+            stats: {
+              calls,
+              errors,
+              errorRate: errors / calls,
+              measuredCalls: calls,
+              p50Ms: 0,
+              p95Ms: 0,
+            },
+          })),
+        }
+      : []
+  )
+  try {
+    await ui.render(createElement(McpPage))
+    const rank = ui.document.querySelector(
+      'section[aria-label="labs.mcp.overview.failedCalls"]'
+    )
+    assert.ok(rank)
+    assert.deepEqual(
+      [...rank.querySelectorAll("li")].map((row) => row.textContent),
+      ["A880%", "B220%"]
+    )
+    assert.deepEqual(
+      [
+        ...rank.querySelectorAll<HTMLElement>('li [aria-hidden="true"] > div'),
+      ].map((bar) => bar.style.width),
+      ["80%", "20%"]
+    )
+    assert.equal(rank.textContent?.includes("labs.mcp.overview.partial"), false)
+  } finally {
+    await ui.cleanup()
+  }
+})
+
+test("MCP hides proportions when a complete or partial scan has no known failures", async () => {
+  const ui = await fixture()
+  const { McpFailureBreakdown } = ui.load<
+    typeof import("../src/labs/mcp/McpFailureBreakdown.tsx")
+  >("labs/mcp/McpFailureBreakdown.tsx")
+  const props = {
+    overview: {
+      ...observation.overview,
+      errors: 0,
+      measuredCalls: 0,
+      p50Ms: null,
+    },
+    servers: [],
+    onOpen() {
+      throw new Error("no destination")
+    },
+    truncated: false,
+  }
+  const selector = 'section[aria-label="labs.mcp.overview.failedCalls"]'
+  try {
+    await ui.render(createElement(McpFailureBreakdown, props))
+    assert.equal(ui.document.querySelector(selector), null)
+    await ui.render(
+      createElement(McpFailureBreakdown, { ...props, truncated: true })
+    )
+    const partial = ui.document.querySelector(selector)
+    assert.ok(partial?.textContent?.includes("labs.mcp.overview.partial"))
+    assert.equal(partial.querySelector("ol,button"), null)
+    assert.doesNotMatch(partial.textContent, /%/)
   } finally {
     await ui.cleanup()
   }
