@@ -176,6 +176,16 @@ function getAuthHeaders() {
   return headers
 }
 
+function mergeAuthHeaders(extraHeaders?: HeadersInit): Headers {
+  const headers = new Headers(getAuthHeaders())
+  if (extraHeaders) {
+    new Headers(extraHeaders).forEach((value, key) => {
+      headers.set(key, value)
+    })
+  }
+  return headers
+}
+
 export async function fetchWithSession(
   path: string,
   options: RequestOptions = {}
@@ -287,7 +297,7 @@ export const api = {
   get: async <T>(path: string, options?: RequestOptions): Promise<T> => {
     const response = await fetchWithAuth(path, {
       ...options,
-      headers: getAuthHeaders(),
+      headers: mergeAuthHeaders(options?.headers),
     })
     return readJsonResponse<T>(response)
   },
@@ -299,7 +309,7 @@ export const api = {
     const response = await fetchWithAuth(path, {
       method: "POST",
       ...options,
-      headers: getAuthHeaders(),
+      headers: mergeAuthHeaders(options?.headers),
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     return readJsonResponse<T>(response)
@@ -312,7 +322,7 @@ export const api = {
     const response = await fetchWithAuth(path, {
       method: "PUT",
       ...options,
-      headers: getAuthHeaders(),
+      headers: mergeAuthHeaders(options?.headers),
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     return readJsonResponse<T>(response)
@@ -325,7 +335,7 @@ export const api = {
     const response = await fetchWithAuth(path, {
       method: "PATCH",
       ...options,
-      headers: getAuthHeaders(),
+      headers: mergeAuthHeaders(options?.headers),
       body: body === undefined ? undefined : JSON.stringify(body),
     })
     return readJsonResponse<T>(response)
@@ -334,7 +344,7 @@ export const api = {
     const response = await fetchWithAuth(path, {
       method: "DELETE",
       ...options,
-      headers: getAuthHeaders(),
+      headers: mergeAuthHeaders(options?.headers),
     })
     return readJsonResponse<T>(response)
   },

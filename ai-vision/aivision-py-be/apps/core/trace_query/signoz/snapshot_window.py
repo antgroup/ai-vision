@@ -76,8 +76,8 @@ def needs_raw_observations(params):
 
 
 def query_snapshot_window(provider, query, *, raw=False, physical_user=None, include_metrics=False, _prices=None,
-                          pricing_inventory=False, pricing_context=False):
-    raw = raw or include_metrics and metrics_need_content(query.query_params)
+                          pricing_inventory=False, pricing_context=False, raw_spans_only=False):
+    raw = raw or raw_spans_only or (include_metrics and metrics_need_content(query.query_params))
     compact = include_metrics and not raw
     client, config = provider._context(query)
     prices = get_space_model_prices(query.space) if _prices is None else _prices
@@ -92,9 +92,14 @@ def query_snapshot_window(provider, query, *, raw=False, physical_user=None, inc
     if physical_user is not None:
         wire["user"] = physical_user
     wire.update(agent_uuid=query.agent_uuid or "", projection_context=projection_context(prices), raw="true" if raw else "false")
-    read = lambda: _read_snapshot(provider, query, client, wire, raw=raw, compact=compact,
-                                  physical_user=physical_user, include_metrics=include_metrics, prices=prices,
-                                  pricing_inventory=pricing_inventory, pricing_context=pricing_context)
+
+    def read():
+        return _read_snapshot(
+            provider, query, client, wire, raw=raw, compact=compact,
+            physical_user=physical_user, include_metrics=include_metrics, prices=prices,
+            pricing_inventory=pricing_inventory, pricing_context=pricing_context,
+            raw_spans_only=raw_spans_only,
+        )
     if compact:
         from apps.core.services.trace_deletion import trace_deletion_visibility_required
 
@@ -108,15 +113,18 @@ def query_snapshot_window(provider, query, *, raw=False, physical_user=None, inc
         if pricing_inventory or pricing_context:
             key = ('pricing-inventory', pricing_inventory, bool(pricing_context), key)
         return read_once(key, read)
+    if raw_spans_only:
+        admit_query()
     return read()
 
 
 def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user, include_metrics, prices,
-                   pricing_inventory=False, pricing_context=False):
+                   pricing_inventory=False, pricing_context=False, raw_spans_only=False):
     def raw_snapshot():
         return query_snapshot_window(provider, query, raw=True, physical_user=physical_user,
                                      include_metrics=include_metrics, _prices=prices,
-                                     pricing_inventory=pricing_inventory, pricing_context=pricing_context)
+                                     pricing_inventory=pricing_inventory, pricing_context=pricing_context,
+                                     raw_spans_only=raw_spans_only)
 
     try:
         options = {}
@@ -138,7 +146,12 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
             return raw_snapshot()
         return None
     if compact and pricing_inventory is True:
-        from ..pricing_inventory import CONTRACT as PRICING_CONTRACT, MIXED_CONTRACT, decode_pricing_inventory, read_mixed_pricing
+        from ..pricing_inventory import CONTRACT as PRICING_CONTRACT
+        from ..pricing_inventory import (
+            MIXED_CONTRACT,
+            decode_pricing_inventory,
+            read_mixed_pricing,
+        )
         if payload.get('contract') == MIXED_CONTRACT:
             result = read_mixed_pricing(
                 payload, wire, query, provider, prices, allow_pricing_context=bool(pricing_context),
@@ -300,6 +313,23 @@ def _read_snapshot(provider, query, client, wire, *, raw, compact, physical_user
     known_span_count = span_count + sum(row["span_count"] for row in rows)
     if (meta["spanCount"] < known_span_count or not omitted and meta["spanCount"] != known_span_count):
         invalid("incomplete total Span collection")
+    if raw_spans_only:
+        result_meta = {
+            "complete": True,
+            "from": wire["from"],
+            "to": wire["to"],
+            "queryMode": "raw_snapshot",
+            "queryContract": CONTRACT,
+            "rawTraceCount": len(details),
+            "timeBoundary": "fromInclusiveToExclusive",
+        }
+        if pricing_context:
+            if has_pricing_context:
+                result_meta["pricingContext"] = "v1"
+                result_meta["unverifiedRawTraceIds"] = frozenset()
+            else:
+                result_meta["unverifiedRawTraceIds"] = frozenset(detail["traceId"] for detail in selected)
+        return selected, result_meta
     fields = _decode(query.query_params.get('fields'))
     if isinstance(fields, str):
         fields = [key.strip() for key in fields.split(',')]

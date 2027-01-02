@@ -6,10 +6,13 @@ import type {
   PricingCandidate,
   PricingInventory,
   PricingRule,
+  PricingRuleDeletePreview,
   PricingRuleInput,
   PricingSummary,
   PricingSyncSource,
 } from "./types"
+
+export const PRICING_PREVIEW_TOKEN_HEADER = "X-Pricing-Preview-Token"
 
 interface Envelope<T> {
   code: number
@@ -87,10 +90,80 @@ export async function importPricingRules(
     >(`${base(spaceId)}/rules/import`, input)
   ).data
 }
-export async function deletePricingRule(spaceId: string, uuid: string) {
+function errorDataKey(error: unknown): string | null {
+  if (
+    error instanceof ApiBusinessError &&
+    typeof error.data === "object" &&
+    error.data !== null &&
+    "error_key" in error.data &&
+    typeof error.data.error_key === "string"
+  ) {
+    return error.data.error_key
+  }
+  return null
+}
+
+export function isPricingPreviewStale(error: unknown): boolean {
+  return (
+    error instanceof ApiBusinessError &&
+    error.statusCode === 409 &&
+    errorDataKey(error) === "PRICING_PREVIEW_STALE"
+  )
+}
+
+export function isPricingAgentNotFound(error: unknown): boolean {
+  return (
+    error instanceof ApiBusinessError &&
+    error.statusCode === 404 &&
+    errorDataKey(error) === "AGENT_NOT_FOUND"
+  )
+}
+
+export function isPricingRuleNotFound(error: unknown): boolean {
+  if (isPricingAgentNotFound(error)) return false
+  if (error instanceof ApiBusinessError && error.statusCode === 404) return true
+  return (
+    error instanceof Error &&
+    "statusCode" in error &&
+    (error as { statusCode?: unknown }).statusCode === 404
+  )
+}
+
+export async function getPricingRuleDeletePreview(
+  spaceId: string,
+  ruleId: string,
+  params: { from: string; to: string; agent_uuid?: string },
+  signal?: AbortSignal
+): Promise<PricingRuleDeletePreview> {
+  const query = new URLSearchParams()
+  query.set("from", params.from)
+  query.set("to", params.to)
+  if (params.agent_uuid) query.set("agent_uuid", params.agent_uuid)
+  return throwOnApiError(
+    await scheduleNativeQuery(
+      () =>
+        api.get<Envelope<PricingRuleDeletePreview>>(
+          `${base(spaceId)}/rules/${encodeURIComponent(ruleId)}/delete-preview?${query}`,
+          { signal }
+        ),
+      signal
+    )
+  ).data
+}
+
+export async function deletePricingRule(
+  spaceId: string,
+  uuid: string,
+  previewToken: string
+) {
+  const token = previewToken.trim()
+  if (!token) {
+    throw new Error("A pricing delete preview token is required.")
+  }
   throwOnApiError(
     await api.delete<Envelope<unknown>>(
-      `${base(spaceId)}/rules/${encodeURIComponent(uuid)}`
+      `${base(spaceId)}/rules/${encodeURIComponent(uuid)}`,
+      { headers: { [PRICING_PREVIEW_TOKEN_HEADER]: token } }
     )
   )
 }

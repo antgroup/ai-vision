@@ -12,6 +12,14 @@ import {
   pricingModelState,
   pricingNeedsAttention,
 } from "../src/features/model-pricing/presentation.ts"
+import {
+  buildDeletePreviewPresetWindow,
+  formatMonetarySubtotal,
+  formatSignedMonetaryDelta,
+  isValidBoundedDeletePreviewWindow,
+  resolveInitialDeletePreviewWindow,
+  validateDeletePreviewLocalRange,
+} from "../src/features/model-pricing/deletePreview.ts"
 import type { CostCoverage } from "../src/features/model-pricing/types.ts"
 import * as timeFilter from "../src/lib/timeFilter.ts"
 import { nativeUiHarness, uiElements, uiText } from "./nativeUiHarness.ts"
@@ -99,6 +107,7 @@ test("Space rule mutations invalidate fresh cost evidence only in their Space", 
     ["model-pricing", "space-a"],
     ["model-pricing-inventory", "space-a", {}],
     ["model-pricing-catalog", "space-a", {}],
+    ["model-pricing-delete-preview", "space-a", "rule-1"],
     ["nativeTraceList", "space-a", "product"],
     ["nativeTraceDetail", "space-a", "user", "trace"],
     ["nativeSpanDetail", "space-a", "trace", "span"],
@@ -162,7 +171,37 @@ test("Space rule mutations invalidate fresh cost evidence only in their Space", 
         },
         "@tanstack/react-query": {
           useQueryClient: () => client,
-          useQuery: () => ({ isLoading: false }),
+          useQuery: ({ queryKey }: { queryKey: readonly unknown[] }) =>
+            queryKey[0] === "model-pricing"
+              ? {
+                  isLoading: false,
+                  data: {
+                    canManage: true,
+                    catalog: {
+                      snapshotId: null,
+                      fetchedAt: null,
+                      modelCount: 0,
+                      status: "empty",
+                      lastError: null,
+                      scope: "global",
+                      warnings: [],
+                    },
+                    rules: [
+                      {
+                        uuid: "rule-1",
+                        version: "rule-1",
+                        provider: "supplier-a",
+                        model: "atlas-v1",
+                        kind: "manual",
+                        effectiveFrom: "2026-10-01T00:00:00Z",
+                        rates: { input: "1", output: "2" },
+                        active: true,
+                        createdAt: "2026-10-01T00:00:00Z",
+                      },
+                    ],
+                  },
+                }
+              : { isLoading: false },
           useMutation: (options: (typeof mutations)[number]) => {
             mutations.push(options)
             return {}
@@ -170,6 +209,7 @@ test("Space rule mutations invalidate fresh cost evidence only in their Space", 
         },
         "@/components/FeatureBetaBadge": { FeatureBetaBadge: () => null },
         "./CostSummary": { CostSummary: () => null },
+        "./PricingRuleDeleteDialog": { PricingRuleDeleteDialog: () => null },
         "./PricingRuleForm": {
           PricingRuleForm: () => null,
           RateSummary: () => null,
@@ -195,17 +235,7 @@ test("Space rule mutations invalidate fresh cost evidence only in their Space", 
         return page.default({ spaceId: "space-a" })
       }
       let tree = render()
-      if (mutation === "save") {
-        const rules = uiElements(tree, "button").find(
-          (node) =>
-            node.props.role === "tab" &&
-            uiText(node) === "modelPricing.workspace.rules"
-        )!
-        ;(rules.props.onClick as () => void)()
-        tree = render()
-        const add = uiElements(tree, "Button").find((node) =>
-          uiText(node).includes("modelPricing.rule.create")
-        )!
+      const withBrowserGlobals = (fn: () => void) => {
         const documentDescriptor = Object.getOwnPropertyDescriptor(
           globalThis,
           "document"
@@ -223,7 +253,7 @@ test("Space rule mutations invalidate fresh cost evidence only in their Space", 
             configurable: true,
             value: class {},
           })
-          ;(add.props.onClick as () => void)()
+          fn()
         } finally {
           if (documentDescriptor)
             Object.defineProperty(globalThis, "document", documentDescriptor)
@@ -232,11 +262,37 @@ test("Space rule mutations invalidate fresh cost evidence only in their Space", 
             Object.defineProperty(globalThis, "HTMLElement", elementDescriptor)
           else Reflect.deleteProperty(globalThis, "HTMLElement")
         }
+      }
+      const rules = uiElements(tree, "button").find(
+        (node) => node.props.id === "pricing-tab-rules"
+      )!
+      ;(rules.props.onClick as () => void)()
+      tree = render()
+      if (mutation === "save") {
+        const add = uiElements(tree, "Button").find((node) =>
+          uiText(node).includes("modelPricing.rule.create")
+        )!
+        withBrowserGlobals(() => {
+          ;(add.props.onClick as () => void)()
+        })
         tree = render()
         const form = uiElements(tree, "PricingRuleForm")[0]
         assert.ok(form, "Add rule opens the real save consumer")
         await (form.props.onSaved as () => Promise<void>)()
-      } else await mutations[1].onSuccess!()
+      } else {
+        const removeButton = uiElements(tree, "Button").find(
+          (node) =>
+            node.props["aria-label"] === "modelPricing.rules.deleteLabel"
+        )!
+        assert.ok(removeButton, "Rules table exposes delete action")
+        withBrowserGlobals(() => {
+          ;(removeButton.props.onClick as () => void)()
+        })
+        tree = render()
+        const dialog = uiElements(tree, "PricingRuleDeleteDialog")[0]
+        assert.ok(dialog, "Delete opens the real delete preview consumer")
+        await (dialog.props.onDeleted as () => Promise<void>)()
+      }
       for (const key of affected)
         assert.equal(
           client.getQueryState(key)?.isInvalidated,
@@ -271,6 +327,7 @@ function pricingSyncCallback(client: InstanceType<typeof QueryClient>) {
     },
     "@/components/FeatureBetaBadge": { FeatureBetaBadge: () => null },
     "./CostSummary": { CostSummary: () => null },
+    "./PricingRuleDeleteDialog": { PricingRuleDeleteDialog: () => null },
     "./PricingRuleForm": {
       PricingRuleForm: () => null,
       RateSummary: () => null,
@@ -297,6 +354,7 @@ const pricingKeys = (space: string) => [
   ["model-pricing", space],
   ["model-pricing-inventory", space, {}],
   ["model-pricing-catalog", space, {}],
+  ["model-pricing-delete-preview", space, "rule-1"],
   ["nativeTraceList", space, "product"],
   ["nativeTraceDetail", space, "user", "trace"],
   ["nativeSessionList", "canonical-trace-v1", space, "product"],
@@ -884,4 +942,354 @@ test("cost summary surfaces unverified cross-window ownership distinctly from co
     "modelPricing.cost.unverifiedBoundaryOwnership"
   )
   assert.doesNotMatch(unverifiedText, /modelPricing\.cost\.overlapCompact/)
+})
+
+test("delete preview window resolution preserves valid active ranges and clamps invalid or >31d ranges", () => {
+  const now = new Date("2026-12-15T12:00:00Z")
+  const valid = {
+    from: "2026-12-01T00:00:00Z",
+    to: "2026-12-15T00:00:00Z",
+  }
+  assert.deepEqual(resolveInitialDeletePreviewWindow(valid, now), {
+    ...valid,
+    wasClamped: false,
+    preset: null,
+  })
+
+  const exact31d = {
+    from: "2026-11-14T12:00:00Z",
+    to: "2026-12-15T12:00:00Z",
+  }
+  assert.equal(isValidBoundedDeletePreviewWindow(exact31d), true)
+  assert.equal(
+    resolveInitialDeletePreviewWindow(exact31d, now).wasClamped,
+    false
+  )
+
+  const over31d = {
+    from: "2026-11-14T11:59:59Z",
+    to: "2026-12-15T12:00:00Z",
+  }
+  assert.equal(isValidBoundedDeletePreviewWindow(over31d), false)
+  const clamped = resolveInitialDeletePreviewWindow(over31d, now)
+  assert.equal(clamped.wasClamped, true)
+  assert.equal(clamped.preset, "30d")
+  assert.equal(isValidBoundedDeletePreviewWindow(clamped), true)
+  assert.equal(Date.parse(clamped.to), now.getTime())
+  assert.equal(
+    Date.parse(clamped.to) - Date.parse(clamped.from),
+    30 * 24 * 60 * 60 * 1000
+  )
+
+  for (const invalid of [
+    null,
+    { from: "", to: "" },
+    { from: "2026-12-15T00:00:00Z", to: "2026-12-01T00:00:00Z" },
+    { from: "2026-12-01T00:00:00", to: "2026-12-02T00:00:00" },
+  ]) {
+    const resolved = resolveInitialDeletePreviewWindow(invalid, now)
+    assert.equal(resolved.wasClamped, true)
+    assert.equal(resolved.preset, "30d")
+  }
+})
+
+test("delete preview presets and local datetime range validation enforce order and 31-day cap", () => {
+  const now = new Date("2026-12-15T12:00:00Z")
+  for (const [preset, expectedHours] of [
+    ["24h", 24],
+    ["7d", 7 * 24],
+    ["14d", 14 * 24],
+    ["30d", 30 * 24],
+  ] as const) {
+    const win = buildDeletePreviewPresetWindow(preset, now)
+    assert.equal(isValidBoundedDeletePreviewWindow(win), true)
+    assert.equal(
+      Date.parse(win.to) - Date.parse(win.from),
+      expectedHours * 60 * 60 * 1000
+    )
+  }
+
+  assert.deepEqual(validateDeletePreviewLocalRange("", "2026-12-15T12:00"), {
+    valid: false,
+    error: "invalid",
+  })
+  assert.deepEqual(
+    validateDeletePreviewLocalRange("2026-12-15T12:00", "2026-12-15T12:00"),
+    { valid: false, error: "order" }
+  )
+  assert.deepEqual(
+    validateDeletePreviewLocalRange("2026-12-16T12:00", "2026-12-15T12:00"),
+    { valid: false, error: "order" }
+  )
+  assert.deepEqual(
+    validateDeletePreviewLocalRange("2026-11-01T00:00", "2026-12-03T00:00"),
+    { valid: false, error: "tooLong" }
+  )
+  const validRange = validateDeletePreviewLocalRange(
+    "2026-11-15T08:00",
+    "2026-12-15T08:00"
+  )
+  assert.equal(validRange.valid, true)
+  if (validRange.valid) {
+    assert.equal(isValidBoundedDeletePreviewWindow(validRange), true)
+  }
+})
+
+test("signed monetary delta preserves sign across FX conversion and keeps null as unknown", () => {
+  const rates = { USD: "1", CNY: "7.2", JPY: "150" }
+
+  assert.deepEqual(
+    formatSignedMonetaryDelta("-0.003", "USD", "USD", "en-US", rates),
+    {
+      amount: "-0.003",
+      formatted: "USD -0.003",
+      sign: "negative",
+      currency: "USD",
+      converted: false,
+    }
+  )
+  assert.deepEqual(
+    formatSignedMonetaryDelta("-0.003", "USD", "CNY", "zh-CN", rates),
+    {
+      amount: "-0.0216",
+      formatted: "CNY -0.0216",
+      sign: "negative",
+      currency: "CNY",
+      converted: true,
+    }
+  )
+  assert.deepEqual(
+    formatSignedMonetaryDelta("-0.00000001", "USD", "JPY", "ja-JP", rates),
+    {
+      amount: "-0.0000015",
+      formatted: "JPY -0.0000015",
+      sign: "negative",
+      currency: "JPY",
+      converted: true,
+    }
+  )
+  assert.deepEqual(
+    formatSignedMonetaryDelta("0.0045", "USD", "USD", "en-US", rates),
+    {
+      amount: "+0.0045",
+      formatted: "USD +0.0045",
+      sign: "positive",
+      currency: "USD",
+      converted: false,
+    }
+  )
+  assert.deepEqual(
+    formatSignedMonetaryDelta("+0.0045", "USD", "CNY", "zh-CN", {}),
+    {
+      amount: "+0.0045",
+      formatted: "USD +0.0045",
+      sign: "positive",
+      currency: "USD",
+      converted: false,
+    }
+  )
+  assert.deepEqual(
+    formatSignedMonetaryDelta("0", "USD", "USD", "en-US", rates),
+    {
+      amount: "0.00",
+      formatted: "USD 0.00",
+      sign: "zero",
+      currency: "USD",
+      converted: false,
+    }
+  )
+  assert.deepEqual(
+    formatSignedMonetaryDelta("-0.000", "USD", "JPY", "ja-JP", rates),
+    {
+      amount: "0",
+      formatted: "JPY 0",
+      sign: "zero",
+      currency: "JPY",
+      converted: true,
+    }
+  )
+  for (const unknown of [null, undefined, "", "NaN", "1e-5"]) {
+    assert.deepEqual(
+      formatSignedMonetaryDelta(unknown, "USD", "CNY", "en-US", rates),
+      {
+        amount: null,
+        formatted: null,
+        sign: "unknown",
+        currency: "USD",
+        converted: false,
+      }
+    )
+  }
+  assert.deepEqual(
+    formatMonetarySubtotal("0.012", "USD", "CNY", "zh-CN", rates),
+    {
+      formatted: "CNY 0.0864",
+      currency: "CNY",
+      converted: true,
+    }
+  )
+})
+
+test("pricing delete preview API sends preview query params, requires token header on delete, and detects stale 409", async () => {
+  const { ApiBusinessError } =
+    nativeUiHarness().load<typeof import("../src/lib/api.ts")>("lib/api.ts")
+  const calls: { method: string; path: string; options?: unknown }[] = []
+  const pricingApi = nativeUiHarness({
+    "@/lib/api": {
+      ApiBusinessError,
+      api: {
+        get: async (path: string, options?: unknown) => {
+          calls.push({ method: "GET", path, options })
+          return { code: 0, data: { previewToken: "tok-1" } }
+        },
+        delete: async (path: string, options?: unknown) => {
+          calls.push({ method: "DELETE", path, options })
+          return { code: 0, data: {} }
+        },
+      },
+      throwOnApiError: (response: unknown) => response,
+    },
+  }).load<typeof import("../src/features/model-pricing/api.ts")>(
+    "features/model-pricing/api.ts"
+  )
+
+  const controller = new AbortController()
+  await pricingApi.getPricingRuleDeletePreview(
+    "space A",
+    "rule/1",
+    {
+      from: "2026-11-01T00:00:00+08:00",
+      to: "2026-12-01T00:00:00+08:00",
+      agent_uuid: "agent-1",
+    },
+    controller.signal
+  )
+  const previewUrl = new URL(calls[0].path, "https://example.invalid")
+  assert.equal(
+    previewUrl.pathname,
+    "/spaces/space%20A/model-pricing/rules/rule%2F1/delete-preview"
+  )
+  assert.equal(previewUrl.searchParams.get("from"), "2026-11-01T00:00:00+08:00")
+  assert.equal(previewUrl.searchParams.get("to"), "2026-12-01T00:00:00+08:00")
+  assert.equal(previewUrl.searchParams.get("agent_uuid"), "agent-1")
+  assert.deepEqual(calls[0].options, { signal: controller.signal })
+
+  await pricingApi.deletePricingRule("space A", "rule/1", "tok-abc")
+  assert.equal(calls[1].method, "DELETE")
+  assert.equal(calls[1].path, "/spaces/space%20A/model-pricing/rules/rule%2F1")
+  assert.deepEqual(calls[1].options, {
+    headers: { [pricingApi.PRICING_PREVIEW_TOKEN_HEADER]: "tok-abc" },
+  })
+
+  await assert.rejects(
+    pricingApi.deletePricingRule("space A", "rule/1", "   "),
+    /preview token is required/
+  )
+
+  assert.equal(
+    pricingApi.isPricingPreviewStale(
+      new ApiBusinessError(1001, "stale", 409, {
+        error_key: "PRICING_PREVIEW_STALE",
+      })
+    ),
+    true
+  )
+  assert.equal(
+    pricingApi.isPricingPreviewStale(
+      new ApiBusinessError(1001, "conflict", 409, {
+        error_key: "PRICING_RULE_CONFLICT",
+      })
+    ),
+    false
+  )
+  assert.equal(
+    pricingApi.isPricingPreviewStale(
+      new ApiBusinessError(1001, "wrong status", 400, {
+        error_key: "PRICING_PREVIEW_STALE",
+      })
+    ),
+    false
+  )
+  assert.equal(
+    pricingApi.isPricingRuleNotFound(
+      new ApiBusinessError(1001, "missing", 404)
+    ),
+    true
+  )
+  assert.equal(
+    pricingApi.isPricingRuleNotFound(
+      new ApiBusinessError(1001, "missing rule", 404, {
+        error_key: "PRICING_RULE_NOT_FOUND",
+      })
+    ),
+    true
+  )
+  assert.equal(
+    pricingApi.isPricingAgentNotFound(
+      new ApiBusinessError(1001, "missing agent", 404, {
+        error_key: "AGENT_NOT_FOUND",
+      })
+    ),
+    true
+  )
+  assert.equal(
+    pricingApi.isPricingRuleNotFound(
+      new ApiBusinessError(1001, "missing agent", 404, {
+        error_key: "AGENT_NOT_FOUND",
+      })
+    ),
+    false
+  )
+})
+
+test("api.delete and api.get merge custom headers with default Content-Type and CSRF token", async () => {
+  const { api } =
+    nativeUiHarness().load<typeof import("../src/lib/api.ts")>("lib/api.ts")
+  const captured: { url: string; method?: string; headers: Headers }[] = []
+  const fetchDescriptor = Object.getOwnPropertyDescriptor(globalThis, "fetch")
+  const documentDescriptor = Object.getOwnPropertyDescriptor(
+    globalThis,
+    "document"
+  )
+  try {
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: { cookie: "csrftoken=test-csrf-token" },
+    })
+    Object.defineProperty(globalThis, "fetch", {
+      configurable: true,
+      value: async (input: string, init?: RequestInit) => {
+        captured.push({
+          url: String(input),
+          method: init?.method,
+          headers: new Headers(init?.headers),
+        })
+        return new Response(JSON.stringify({ code: 0, data: {} }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        })
+      },
+    })
+
+    await api.delete("/spaces/space-a/model-pricing/rules/rule-1", {
+      headers: { "X-Pricing-Preview-Token": "tok-xyz" },
+    })
+    assert.equal(captured[0].method, "DELETE")
+    assert.equal(captured[0].headers.get("X-Pricing-Preview-Token"), "tok-xyz")
+    assert.equal(captured[0].headers.get("Content-Type"), "application/json")
+    assert.equal(captured[0].headers.get("X-CSRFToken"), "test-csrf-token")
+
+    await api.get("/spaces/space-a/model-pricing", {
+      headers: new Headers({ "X-Custom-Header": "yes" }),
+    })
+    assert.equal(captured[1].headers.get("X-Custom-Header"), "yes")
+    assert.equal(captured[1].headers.get("Content-Type"), "application/json")
+  } finally {
+    if (fetchDescriptor)
+      Object.defineProperty(globalThis, "fetch", fetchDescriptor)
+    else Reflect.deleteProperty(globalThis, "fetch")
+    if (documentDescriptor)
+      Object.defineProperty(globalThis, "document", documentDescriptor)
+    else Reflect.deleteProperty(globalThis, "document")
+  }
 })

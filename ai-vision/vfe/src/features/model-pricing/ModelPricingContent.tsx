@@ -15,8 +15,6 @@ import {
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { FeatureBetaBadge } from "@/components/FeatureBetaBadge"
-import { Dialog, DialogDescription, DialogTitle } from "@/components/ui/dialog"
-import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useTimeFilter } from "@/contexts/TimeFilterContext"
 import {
   capacityErrorMessageKey,
@@ -33,7 +31,6 @@ import {
   TableRow,
 } from "@/components/ui/table"
 import {
-  deletePricingRule,
   getModelPricing,
   getPricingInventory,
   inventoryRetry,
@@ -41,6 +38,7 @@ import {
 } from "./api"
 import { CostSummary } from "./CostSummary"
 import { CompactCurrencySelector } from "./PricingCurrency"
+import { PricingRuleDeleteDialog } from "./PricingRuleDeleteDialog"
 import { PricingRuleForm, RateSummary, type RuleDraft } from "./PricingRuleForm"
 import {
   PricingModelResolver,
@@ -169,13 +167,6 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
         spaceId,
         error ? "space" : "global"
       ),
-  })
-  const remove = useMutation({
-    mutationFn: (uuid: string) => deletePricingRule(spaceId, uuid),
-    onSuccess: async () => {
-      setDeleting(null)
-      await refresh()
-    },
   })
   const locale = i18n.resolvedLanguage || i18n.language
   const summaryData = summary.data
@@ -1003,7 +994,6 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
                                         )}
                                         disabled={!canManage}
                                         onClick={() => {
-                                          remove.reset()
                                           rememberFocus()
                                           setDeleting(rule)
                                         }}
@@ -1076,49 +1066,18 @@ export default function ModelPricingContent({ spaceId }: { spaceId: string }) {
         />
       )}
       {deleting && (
-        <Dialog
-          open
-          onOpenChange={(open) => {
-            if (!open && !remove.isPending) setDeleting(null)
+        <PricingRuleDeleteDialog
+          key={deleting.uuid}
+          spaceId={spaceId}
+          rule={deleting}
+          initialWindow={window}
+          onClose={() => setDeleting(null)}
+          onDeleted={async () => {
+            setDeleting(null)
+            await refresh()
           }}
-        >
-          <DialogContent
-            size="compact"
-            onCloseAutoFocus={(event) => {
-              event.preventDefault()
-              restoreFocus()
-            }}
-          >
-            <DialogTitle>{t("modelPricing.rules.deleteTitle")}</DialogTitle>
-            <DialogDescription>
-              {t("modelPricing.rules.deleteDescription")}
-            </DialogDescription>
-            <p className="text-sm font-medium break-all">
-              {deleting.provider} / {deleting.model}
-            </p>
-            {remove.isError && (
-              <p role="alert" className="text-sm text-destructive">
-                {t("modelPricing.rules.deleteError")}
-              </p>
-            )}
-            <div className="flex justify-end gap-2">
-              <Button
-                variant="outline"
-                disabled={remove.isPending}
-                onClick={() => setDeleting(null)}
-              >
-                {t("common.cancel")}
-              </Button>
-              <Button
-                variant="destructive"
-                disabled={remove.isPending}
-                onClick={() => remove.mutate(deleting.uuid)}
-              >
-                {t("modelPricing.rules.delete")}
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+          onReturnFocus={restoreFocus}
+        />
       )}
     </div>
   )

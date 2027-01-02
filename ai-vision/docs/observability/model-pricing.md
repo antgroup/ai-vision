@@ -394,6 +394,30 @@ re-estimated from its original usage when the rule's effective date covers that
 call; no model rerun or telemetry rewrite is needed. Missing required usage
 remains unknown for pricing, and reported costs keep their normal precedence.
 
+Before deleting a Space rule, administrators can preview its effect with
+`GET /rules/{uuid}/delete-preview` over an explicit time window (up to 31 days)
+and optional `agent_uuid` filter. The preview reads one verified raw native
+snapshot (with cross-window ownership context `X-AIVision-Pricing-Context: 1`)
+and reprices every in-window billable call twice against the same frozen price
+book—with and without the target rule—without modifying database or telemetry
+state. Affected calls are partitioned mutually exclusively into fallback
+repricing, newly unpriced calls (with reasons), newly priced calls, and other
+resolution changes; authoritative reported charges remain unaffected. Cost
+deltas are computed strictly over paired calls that have complete USD totals on
+both sides, and are withheld whenever nested ownership is ambiguous or
+unverified (`window_boundary_ownership_unverified`). Spaces without SigNoz
+configured or previews scoped to an external non-SigNoz Agent return
+`coverage.telemetryEvaluated: false` with `impact: null` rather than reporting
+zero affected calls, while mixed Spaces mark `coverage.complete: false` and
+list `unsupportedSources`. Each preview returns a signed `previewToken` bound
+to the Space, rule UUID, and canonical `pricingConfigVersion`. Passing it in
+`X-Pricing-Preview-Token` on `DELETE /rules/{uuid}` validates the live Space
+rules and shared catalog under lock and rejects stale previews with HTTP 409
+(`PRICING_PREVIEW_STALE`); omitting the header keeps direct deletion
+backward-compatible. Capacity (413, `3036`), busy (429, `3037` with
+`Retry-After`), malformed snapshot (422, `3035`), upstream (502), and timeout
+(504) errors fail closed without returning preview data or a token.
+
 Trace and Session lists, their details, and framework summaries share a compact
 cost row showing the amount and calculation coverage. **Details** opens pricing
 sources, exchange-rate date and source, and unresolved reasons without expanding
@@ -564,7 +588,8 @@ The authenticated API base is
 | `POST /sync` | Refresh shared catalog; optional `source=auto\|api\|repository` and repository `revision`; administrator only |
 | `POST /rules` | Create an immutable effective rule version; administrator only |
 | `POST /rules/import` | Atomic administrator-only import or preview, with `{format, document, preview}` |
-| `DELETE /rules/{uuid}` | Deactivate a rule within this Space; administrator only |
+| `GET /rules/{uuid}/delete-preview` | Read-only administrator preview of affected native calls, coverage shifts, paired USD cost delta, and signed `previewToken` for explicit `from`/`to` bounds (up to 31 days) and optional `agent_uuid` |
+| `DELETE /rules/{uuid}` | Deactivate a rule within this Space; administrator only; optional `X-Pricing-Preview-Token` rejects stale previews with HTTP 409 (`PRICING_PREVIEW_STALE`) |
 | `GET /inventory` | Model-level native cost evidence for explicit `from`/`to` bounds |
 | `GET /explain` | Read-only effective rule resolution, saved versions, and half-open `[start, end)` intervals for `(provider, model)` at an optional timestamp and billing mode; Space members (`MODEL_PRICING_READ`) |
 | `GET /exchange-rates` | Current dated public FX snapshot and refresh capability; Space members |

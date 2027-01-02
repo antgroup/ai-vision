@@ -308,3 +308,101 @@ export interface ModelPricingExplain {
   intervals: PricingExplainInterval[]
   warnings: string[]
 }
+
+export interface PricingRuleDeletePreviewPaired {
+  billableCalls: number
+  pairedCalls: number
+  unpairedBeforeOnlyCalls: number
+  unpairedAfterOnlyCalls: number
+  unpairedBothCalls: number
+  currency: string
+  additive: boolean
+  ownershipReason: string | null
+  beforeSubtotal: string | null
+  afterSubtotal: string | null
+  delta: string | null
+}
+
+export interface PricingRuleDeletePreviewFallbackTarget {
+  pricingSource: string
+  version: string | null
+  effectiveFrom: string | null
+  calls: number
+}
+
+export interface PricingRuleDeletePreviewImpact {
+  billableCalls: number
+  affectedCalls: number
+  unaffectedCalls: number
+  fallbackCalls: number
+  newlyUnpricedCalls: number
+  newlyPricedCalls: number
+  otherChangedCalls: number
+  firstAffectedAt: string | null
+  lastAffectedAt: string | null
+  fallbackTargets: PricingRuleDeletePreviewFallbackTarget[]
+  newlyUnpricedReasons: Record<string, number>
+  before: CostCoverage
+  after: CostCoverage
+  paired: PricingRuleDeletePreviewPaired
+}
+
+export interface PricingRuleDeletePreviewAgentImpact {
+  agentUuid: string
+  name: string
+  agentProduct: string | null
+  billableCalls: number
+  affectedCalls: number
+  fallbackCalls: number
+  newlyUnpricedCalls: number
+  newlyPricedCalls: number
+  otherChangedCalls: number
+  firstAffectedAt: string | null
+  lastAffectedAt: string | null
+  pairedCalls: number
+  pairedDelta: string | null
+  additive: boolean
+  ownershipReason: string | null
+}
+
+export interface PricingRuleDeletePreviewUnsupportedSource {
+  sourceSystem: string
+  agentCount: number
+  agents: { uuid: string; name: string; agentProduct: string }[]
+  spaceBinding: boolean
+}
+
+export interface PricingRuleDeletePreview {
+  rule: PricingRule
+  window: { from: number; to: number; maxDays: number }
+  scope: {
+    deletionScope: "space"
+    agentUuid: string | null
+    agentName: string | null
+    agentProduct: string | null
+  }
+  availableAgents: {
+    uuid: string
+    name: string
+    agentProduct: string
+    sourceSystem: string | null
+    supported: boolean
+  }[]
+  coverage: {
+    telemetryEvaluated: boolean
+    complete: boolean
+    provider: "signoz" | null
+    partialReasons: string[]
+    unsupportedSources: PricingRuleDeletePreviewUnsupportedSource[]
+  }
+  pricingConfigVersion: string
+  previewToken: string
+  impact: PricingRuleDeletePreviewImpact | null
+  overall: {
+    before: CostCoverage
+    after: CostCoverage
+    paired: PricingRuleDeletePreviewPaired
+  } | null
+  agents: PricingRuleDeletePreviewAgentImpact[]
+  warnings: string[]
+}

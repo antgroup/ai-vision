@@ -3,6 +3,8 @@ import { prepare, uiText } from "./traceLabs.fixtures"
 import type {
   CostCoverage,
   PricingCatalogSource,
+  PricingRule,
+  PricingRuleDeletePreview,
 } from "../../src/features/model-pricing/types"
 import { localVersionObservation } from "./version.fixtures"
 
@@ -81,7 +83,12 @@ async function pricingPage(
       path: "/",
     },
   ])
-  const writes: { path: string; body: Record<string, unknown> | null }[] = []
+  const writes: {
+    path: string
+    method?: string
+    body: Record<string, unknown> | null
+    headers?: Record<string, string>
+  }[] = []
   const searches: URL[] = []
   const inventoryWindows: URL[] = []
   let rules: Record<string, unknown>[] = []
@@ -264,9 +271,108 @@ async function pricingPage(
         warnings: [],
       })
     }
+    if (
+      request.method() === "GET" &&
+      path.startsWith(`${base}/rules/`) &&
+      path.endsWith("/delete-preview")
+    ) {
+      const ruleId = decodeURIComponent(
+        path.slice(`${base}/rules/`.length, -"/delete-preview".length)
+      )
+      const targetRule =
+        rules.find((entry) => entry.uuid === ruleId) ??
+        ({
+          uuid: ruleId,
+          version: ruleId,
+          provider: "openai",
+          model: "my-alias",
+          kind: "alias",
+          effectiveFrom: "2026-10-01T00:00:00Z",
+          rates,
+          active: true,
+          createdAt: "2026-10-26T00:00:00Z",
+        } satisfies PricingRule)
+      const fromMs = Date.parse(url.searchParams.get("from")!)
+      const toMs = Date.parse(url.searchParams.get("to")!)
+      const previewCoverage: CostCoverage = {
+        ...initialCoverage,
+        billableCalls: 2,
+        knownCostCalls: 2,
+        catalogCalls: 0,
+        aliasCalls: 2,
+        unknownCalls: 0,
+        knownSubtotal: "0.002",
+        unknownReasons: {},
+      }
+      const afterCoverage: CostCoverage = {
+        ...initialCoverage,
+        billableCalls: 2,
+        knownCostCalls: 0,
+        catalogCalls: 0,
+        unknownCalls: 2,
+        knownSubtotal: null,
+        unknownReasons: { price_not_configured: 2 },
+      }
+      return ok({
+        rule: targetRule,
+        window: { from: fromMs, to: toMs, maxDays: 31 },
+        scope: {
+          deletionScope: "space",
+          agentUuid: url.searchParams.get("agent_uuid"),
+          agentName: null,
+          agentProduct: null,
+        },
+        availableAgents: [],
+        coverage: {
+          telemetryEvaluated: true,
+          complete: true,
+          provider: "signoz",
+          partialReasons: [],
+          unsupportedSources: [],
+        },
+        pricingConfigVersion: "cfg-v1",
+        previewToken: `preview-token-${ruleId}`,
+        impact: {
+          billableCalls: 2,
+          affectedCalls: 2,
+          unaffectedCalls: 0,
+          fallbackCalls: 0,
+          newlyUnpricedCalls: 2,
+          newlyPricedCalls: 0,
+          otherChangedCalls: 0,
+          firstAffectedAt: "2026-10-25T10:00:00Z",
+          lastAffectedAt: "2026-10-25T12:00:00Z",
+          fallbackTargets: [],
+          newlyUnpricedReasons: { price_not_configured: 2 },
+          before: previewCoverage,
+          after: afterCoverage,
+          paired: {
+            billableCalls: 2,
+            pairedCalls: 0,
+            unpairedBeforeOnlyCalls: 2,
+            unpairedAfterOnlyCalls: 0,
+            unpairedBothCalls: 0,
+            currency: "USD",
+            additive: true,
+            ownershipReason: null,
+            beforeSubtotal: null,
+            afterSubtotal: null,
+            delta: null,
+          },
+        },
+        overall: null,
+        agents: [],
+        warnings: [],
+      })
+    }
     if (request.method() !== "GET" && path.startsWith(base)) {
       const body = request.postData() ? request.postDataJSON() : null
-      writes.push({ path, body })
+      writes.push({
+        path,
+        method: request.method(),
+        body,
+        headers: request.headers(),
+      })
       expect(request.headers()["x-csrftoken"]).toBe("fixture-csrf")
       if (path === `${base}/rules/import`) {
         const input = JSON.parse(String(body.document))
@@ -1504,10 +1610,16 @@ test("same-provider alias requires explicit review and deletion confirmation", a
   })
   await openRules(page)
   await page.getByRole("button", { name: "Delete rule for my-alias" }).click()
-  await expect(page.getByRole("dialog")).toContainText("my-alias")
-  await page.getByRole("button", { name: "Delete rule", exact: true }).click()
+  const deleteDialog = page.getByRole("dialog")
+  await expect(deleteDialog).toContainText("my-alias")
+  const confirmDelete = deleteDialog.getByTestId("pricing-delete-confirm")
+  await expect(confirmDelete).toBeEnabled()
+  await confirmDelete.click()
   await expect(page.getByRole("dialog")).toHaveCount(0)
   expect(fixture.writes.at(-1)?.path).toMatch(/\/rules\/rule-0$/)
+  expect(fixture.writes.at(-1)?.headers?.["x-pricing-preview-token"]).toBe(
+    "preview-token-rule-0"
+  )
 })
 test("members cannot mutate and empty catalog/error states remain actionable", async ({
   page,
@@ -2060,4 +2172,935 @@ test("preview and import a native-currency image tariff", async ({
   await page.screenshot({
     path: testInfo.outputPath("tariff-import-rules.png"),
   })
+})
+
+async function deletePreviewFixturePage(
+  page: Page,
+  options: {
+    language?: string
+    search?: Record<string, string>
+    initialRules?: PricingRule[]
+    onPreview?: (args: { ruleId: string; url: URL; attempt: number }) => {
+      status?: number
+      headers?: Record<string, string>
+      body: unknown
+    }
+    onDelete?: (args: {
+      ruleId: string
+      token: string | undefined
+      attempt: number
+    }) => {
+      status?: number
+      body: unknown
+    }
+  } = {}
+) {
+  const language = options.language ?? "en-US"
+  await prepare(page, language)
+  await page.addInitScript(() => {
+    localStorage.setItem("theme", "light")
+    localStorage.setItem("modelPricing.displayCurrency", "USD")
+  })
+  await page.context().addCookies([
+    {
+      name: "csrftoken",
+      value: "fixture-csrf",
+      domain: "127.0.0.1",
+      path: "/",
+    },
+  ])
+
+  const defaultRules: PricingRule[] = options.initialRules ?? [
+    {
+      uuid: "rule-dec",
+      version: "rule-dec",
+      provider: "supplier-a",
+      model: "atlas-v1",
+      kind: "manual",
+      effectiveFrom: "2026-12-01T00:00:00+08:00",
+      rates: { input: "1.234", output: "5.00" },
+      active: true,
+      createdAt: "2026-11-20T00:00:00Z",
+    },
+    {
+      uuid: "rule-nov",
+      version: "rule-nov",
+      provider: "supplier-a",
+      model: "atlas-v1",
+      kind: "manual",
+      effectiveFrom: "2026-11-01T00:00:00+08:00",
+      rates: { input: "1.231", output: "4.00" },
+      active: true,
+      createdAt: "2026-10-20T00:00:00Z",
+    },
+  ]
+  let rules = [...defaultRules]
+  let summaryFetches = 0
+  const previewRequests: URL[] = []
+  const deleteRequests: { ruleId: string; token: string | undefined }[] = []
+
+  await page.route("**/api/**", async (route) => {
+    const request = route.request()
+    const url = new URL(request.url())
+    const path = url.pathname
+    const ok = (data: unknown) =>
+      route.fulfill({ json: { code: 0, message: "success", data } })
+
+    if (path === "/api/v1/version" && request.method() === "GET")
+      return ok(localVersionObservation)
+    if (path === "/api/v1/auth/me" || path === "/api/v1/user/me")
+      return ok({
+        user_uuid: "reviewer",
+        name: "Reviewer",
+        email: "review@example.invalid",
+      })
+    if (path === "/api/v1/spaces")
+      return ok({
+        items: [
+          {
+            space_id: "space-a",
+            name: "Pricing review",
+            type: 2,
+            scope: 1,
+            description: null,
+            creator_name: "Reviewer",
+            owner_uuid: "reviewer",
+            is_owner: true,
+            can_manage_admins: true,
+            can_transfer_ownership: true,
+            member_count: 1,
+            agent_count: 2,
+            status: 1,
+            gmt_create: "2026-10-26T00:00:00Z",
+            role: 1,
+            permissions: ["model_pricing.read"],
+            collaboration_enabled: true,
+          },
+        ],
+      })
+    if (path === "/api/v2/spaces/space-a/agents")
+      return ok({ agents: [], agent_types: [] })
+
+    const base = "/api/v1/spaces/space-a/model-pricing"
+    if (path === `${base}/exchange-rates`)
+      return ok({
+        baseCurrency: "USD",
+        supportedCurrencies: ["USD", "CNY", "JPY"],
+        rates: { USD: "1", CNY: "7.2", JPY: "150" },
+        snapshotId: "fx-fixture",
+        rateDate: "2026-12-01",
+        fetchedAt: "2026-12-01T00:00:00Z",
+        sourceName: "ECB",
+        sourceUrl: "https://www.ecb.europa.eu/",
+        status: "ready",
+        lastError: null,
+        scope: "global",
+        canManage: true,
+      })
+    if (path === base && request.method() === "GET") {
+      summaryFetches++
+      return ok({
+        catalog: {
+          snapshotId: "snapshot-a",
+          fetchedAt: "2026-12-01T00:00:00Z",
+          modelCount: 1,
+          status: "ready",
+          lastError: null,
+          scope: "global",
+          warnings: [],
+        },
+        rules,
+        canManage: true,
+      })
+    }
+    if (
+      request.method() === "GET" &&
+      path.startsWith(`${base}/rules/`) &&
+      path.endsWith("/delete-preview")
+    ) {
+      const ruleId = decodeURIComponent(
+        path.slice(`${base}/rules/`.length, -"/delete-preview".length)
+      )
+      previewRequests.push(url)
+      const attempt = previewRequests.length
+      if (options.onPreview) {
+        const res = options.onPreview({ ruleId, url, attempt })
+        return route.fulfill({
+          status: res.status ?? 200,
+          headers: res.headers,
+          json: res.body,
+        })
+      }
+      return ok({})
+    }
+    if (request.method() === "DELETE" && path.startsWith(`${base}/rules/`)) {
+      const ruleId = decodeURIComponent(path.slice(`${base}/rules/`.length))
+      const token = request.headers()["x-pricing-preview-token"]
+      deleteRequests.push({ ruleId, token })
+      const attempt = deleteRequests.length
+      if (options.onDelete) {
+        const res = options.onDelete({ ruleId, token, attempt })
+        if ((res.status ?? 200) === 200) {
+          rules = rules.filter((r) => r.uuid !== ruleId)
+        }
+        return route.fulfill({
+          status: res.status ?? 200,
+          json: res.body,
+        })
+      }
+      rules = rules.filter((r) => r.uuid !== ruleId)
+      return ok({})
+    }
+    return ok({})
+  })
+
+  const params = new URLSearchParams({
+    spaceId: "space-a",
+    tab: "rules",
+    ...options.search,
+  })
+  await page.goto(`/model-pricing?${params}`)
+  await expect(page.locator("#pricing-panel-rules")).toBeVisible()
+  return {
+    previewRequests,
+    deleteRequests,
+    summaryFetches: () => summaryFetches,
+    rules: () => rules,
+  }
+}
+
+function makeNovDecPreview(
+  rule: PricingRule,
+  overrides: Partial<PricingRuleDeletePreview> = {}
+): PricingRuleDeletePreview {
+  const before: CostCoverage = {
+    billableCalls: 8,
+    knownCostCalls: 8,
+    reportedCalls: 0,
+    manualCalls: 8,
+    aliasCalls: 0,
+    catalogCalls: 0,
+    referenceCalls: 0,
+    unknownCalls: 0,
+    knownSubtotal: "0.012",
+    referenceSubtotal: null,
+    currency: "USD",
+    unknownReasons: {},
+    additive: true,
+  }
+  const after: CostCoverage = {
+    billableCalls: 8,
+    knownCostCalls: 6,
+    reportedCalls: 0,
+    manualCalls: 6,
+    aliasCalls: 0,
+    catalogCalls: 0,
+    referenceCalls: 0,
+    unknownCalls: 2,
+    knownSubtotal: "0.006",
+    referenceSubtotal: null,
+    currency: "USD",
+    unknownReasons: { price_not_configured: 2 },
+    additive: true,
+  }
+  const overallBefore: CostCoverage = {
+    ...before,
+    billableCalls: 20,
+    knownCostCalls: 20,
+    knownSubtotal: "0.050",
+  }
+  const overallAfter: CostCoverage = {
+    ...after,
+    billableCalls: 20,
+    knownCostCalls: 18,
+    knownSubtotal: "0.044",
+  }
+  return {
+    rule,
+    window: {
+      from: Date.parse("2026-11-15T00:00:00Z"),
+      to: Date.parse("2026-12-15T00:00:00Z"),
+      maxDays: 31,
+    },
+    scope: {
+      deletionScope: "space",
+      agentUuid: null,
+      agentName: null,
+      agentProduct: null,
+    },
+    availableAgents: [
+      {
+        uuid: "agent-alpha",
+        name: "Alpha Planner",
+        agentProduct: "Claude Code",
+        sourceSystem: "signoz",
+        supported: true,
+      },
+      {
+        uuid: "agent-ext",
+        name: "External Bot",
+        agentProduct: "Custom",
+        sourceSystem: "external-otel",
+        supported: false,
+      },
+    ],
+    coverage: {
+      telemetryEvaluated: true,
+      complete: true,
+      provider: "signoz",
+      partialReasons: [],
+      unsupportedSources: [],
+    },
+    pricingConfigVersion: "cfg-v1",
+    previewToken: "tok-nov-dec-1",
+    impact: {
+      billableCalls: 8,
+      affectedCalls: 5,
+      unaffectedCalls: 3,
+      fallbackCalls: 3,
+      newlyUnpricedCalls: 2,
+      newlyPricedCalls: 0,
+      otherChangedCalls: 0,
+      firstAffectedAt: "2026-12-01T02:15:00Z",
+      lastAffectedAt: "2026-12-14T18:45:00Z",
+      fallbackTargets: [
+        {
+          pricingSource: "manual",
+          version: "rule-nov",
+          effectiveFrom: "2026-11-01T00:00:00+08:00",
+          calls: 3,
+        },
+      ],
+      newlyUnpricedReasons: { price_not_configured: 2 },
+      before,
+      after,
+      paired: {
+        billableCalls: 8,
+        pairedCalls: 6,
+        unpairedBeforeOnlyCalls: 2,
+        unpairedAfterOnlyCalls: 0,
+        unpairedBothCalls: 0,
+        currency: "USD",
+        additive: true,
+        ownershipReason: null,
+        beforeSubtotal: "0.009",
+        afterSubtotal: "0.006",
+        delta: "-0.003",
+      },
+    },
+    overall: {
+      before: overallBefore,
+      after: overallAfter,
+      paired: {
+        billableCalls: 20,
+        pairedCalls: 18,
+        unpairedBeforeOnlyCalls: 2,
+        unpairedAfterOnlyCalls: 0,
+        unpairedBothCalls: 0,
+        currency: "USD",
+        additive: true,
+        ownershipReason: null,
+        beforeSubtotal: "0.047",
+        afterSubtotal: "0.044",
+        delta: "-0.003",
+      },
+    },
+    agents: [
+      {
+        agentUuid: "agent-alpha",
+        name: "Alpha Planner",
+        agentProduct: "Claude Code",
+        billableCalls: 8,
+        affectedCalls: 5,
+        fallbackCalls: 3,
+        newlyUnpricedCalls: 2,
+        newlyPricedCalls: 0,
+        otherChangedCalls: 0,
+        firstAffectedAt: "2026-12-01T02:15:00Z",
+        lastAffectedAt: "2026-12-14T18:45:00Z",
+        pairedCalls: 6,
+        pairedDelta: "-0.003",
+        additive: true,
+        ownershipReason: null,
+      },
+    ],
+    warnings: [
+      "Canonical text-token estimates use USD; subscription equivalents and display conversions are separate from provider invoices.",
+    ],
+    ...overrides,
+  }
+}
+
+test("Nov/Dec delete preview shows rule identity, fallback vs unpriced, paired delta, Agent scope banner, and sends X-Pricing-Preview-Token", async ({
+  page,
+}) => {
+  const fixture = await deletePreviewFixturePage(page, {
+    search: {
+      from: "2026-11-15T00:00:00.000Z",
+      to: "2026-12-15T00:00:00.000Z",
+    },
+    onPreview: ({ ruleId, url }) => {
+      const rule = fixture.rules().find((entry) => entry.uuid === ruleId)!
+      const agentUuid = url.searchParams.get("agent_uuid")
+      const preview = makeNovDecPreview(rule, {
+        previewToken: agentUuid ? "tok-agent-alpha" : "tok-space-dec",
+        scope: {
+          deletionScope: "space",
+          agentUuid,
+          agentName: agentUuid ? "Alpha Planner" : null,
+          agentProduct: agentUuid ? "Claude Code" : null,
+        },
+        ...(agentUuid ? { agents: [] } : {}),
+      })
+      return { body: { code: 0, message: "success", data: preview } }
+    },
+  })
+
+  const decRow = page
+    .getByRole("row")
+    .filter({ hasText: "Input: 1.234" })
+    .first()
+  await decRow.getByRole("button", { name: "Delete rule for atlas-v1" }).click()
+
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+  await expect(
+    dialog.locator("[data-delete-preview-partial-warning]")
+  ).toHaveCount(0)
+
+  const ruleSection = dialog.locator("[data-delete-preview-rule]")
+  await expect(ruleSection).toContainText("supplier-a / atlas-v1")
+  await expect(ruleSection).toContainText("Manual rates")
+  await expect(ruleSection).toContainText("UTC")
+  await expect(ruleSection).toContainText("1.234")
+
+  await expect(
+    dialog.locator("[data-delete-preview-affected-count]")
+  ).toHaveText("5")
+  await expect(
+    dialog.locator("[data-delete-preview-fallback-count]")
+  ).toHaveText("3")
+  await expect(
+    dialog.locator("[data-delete-preview-unpriced-count]")
+  ).toHaveText("2")
+  await expect(
+    dialog.locator("[data-delete-preview-affected-times]")
+  ).toContainText("UTC")
+  await expect(dialog.locator("[data-delete-preview-fallbacks]")).toContainText(
+    "Manual rates"
+  )
+  await expect(
+    dialog.locator("[data-delete-preview-unpriced-reasons]")
+  ).toContainText("No matching price configured")
+
+  const paired = dialog.locator("[data-delete-preview-paired]")
+  await expect(paired.locator("[data-delete-preview-paired-delta]")).toHaveText(
+    "USD -0.003"
+  )
+  await expect(paired).toContainText("6 / 8 calls priced both before and after")
+  await expect(paired).toContainText("2 priced before only (lost pricing)")
+
+  await expect(dialog.locator("[data-delete-preview-before]")).toContainText(
+    "USD 0.012"
+  )
+  await expect(dialog.locator("[data-delete-preview-after]")).toContainText(
+    "USD 0.006"
+  )
+  await expect(dialog.locator("[data-delete-preview-overall]")).toBeVisible()
+
+  // Narrow preview to a specific Agent from the per-Agent breakdown
+  await dialog
+    .locator('[data-delete-preview-agent-row="agent-alpha"]:visible')
+    .getByRole("button", { name: "Inspect" })
+    .click()
+  await expect(
+    dialog.locator("[data-delete-preview-agent-scope]")
+  ).toContainText(
+    "Agent inspection narrows this preview only. Deleting this rule still affects the entire Space."
+  )
+  expect(fixture.previewRequests.at(-1)?.searchParams.get("agent_uuid")).toBe(
+    "agent-alpha"
+  )
+
+  const confirm = dialog.getByTestId("pricing-delete-confirm")
+  await expect(confirm).toBeEnabled()
+  await confirm.click()
+  await expect(dialog).toHaveCount(0)
+
+  expect(fixture.deleteRequests).toEqual([
+    { ruleId: "rule-dec", token: "tok-agent-alpha" },
+  ])
+})
+
+test("delete preview renders partial external source warnings and never fabricates zero calls when telemetryEvaluated is false", async ({
+  page,
+}) => {
+  const fixture = await deletePreviewFixturePage(page, {
+    onPreview: ({ ruleId, url }) => {
+      const rule = fixture.rules().find((entry) => entry.uuid === ruleId)!
+      const agentUuid = url.searchParams.get("agent_uuid")
+      if (agentUuid === "agent-ext") {
+        return {
+          body: {
+            code: 0,
+            message: "success",
+            data: makeNovDecPreview(rule, {
+              scope: {
+                deletionScope: "space",
+                agentUuid: "agent-ext",
+                agentName: "External Bot",
+                agentProduct: "Custom",
+              },
+              coverage: {
+                telemetryEvaluated: false,
+                complete: false,
+                provider: null,
+                partialReasons: ["unsupported_external_source_selected"],
+                unsupportedSources: [
+                  {
+                    sourceSystem: "external-otel",
+                    agentCount: 1,
+                    agents: [
+                      {
+                        uuid: "agent-ext",
+                        name: "External Bot",
+                        agentProduct: "Custom",
+                      },
+                    ],
+                    spaceBinding: false,
+                  },
+                ],
+              },
+              impact: null,
+              overall: null,
+              agents: [],
+              previewToken: "tok-unevaluated",
+            }),
+          },
+        }
+      }
+      return {
+        body: {
+          code: 0,
+          message: "success",
+          data: makeNovDecPreview(rule, {
+            coverage: {
+              telemetryEvaluated: true,
+              complete: false,
+              provider: "signoz",
+              partialReasons: ["unsupported_external_sources"],
+              unsupportedSources: [
+                {
+                  sourceSystem: "external-otel",
+                  agentCount: 1,
+                  agents: [
+                    {
+                      uuid: "agent-ext",
+                      name: "External Bot",
+                      agentProduct: "Custom",
+                    },
+                  ],
+                  spaceBinding: false,
+                },
+              ],
+            },
+          }),
+        },
+      }
+    },
+  })
+
+  await page
+    .getByRole("button", { name: "Delete rule for atlas-v1" })
+    .first()
+    .click()
+  const dialog = page.getByRole("dialog")
+
+  const partialBanner = dialog.locator("[data-delete-preview-partial-warning]")
+  await expect(partialBanner).toBeVisible()
+  await expect(partialBanner).toContainText("external-otel")
+  await expect(partialBanner).toContainText("External Bot")
+  await expect(dialog.locator("[data-delete-preview-impact]")).toBeVisible()
+
+  await dialog.locator("#delete-preview-agent").selectOption("agent-ext")
+  const notEvaluated = dialog.locator("[data-delete-preview-not-evaluated]")
+  await expect(notEvaluated).toBeVisible()
+  await expect(notEvaluated).toContainText(
+    "Historical call impact cannot be evaluated"
+  )
+  await expect(notEvaluated).toContainText("External Bot")
+  await expect(dialog.locator("[data-delete-preview-impact]")).toHaveCount(0)
+  await expect(
+    dialog.locator("[data-delete-preview-affected-count]")
+  ).toHaveCount(0)
+})
+
+test("delete preview handles 413 narrow-range recovery and 429/504 retry without allowing unpreviewed deletion", async ({
+  page,
+}) => {
+  const fixture = await deletePreviewFixturePage(page, {
+    onPreview: ({ ruleId, attempt }) => {
+      const rule = fixture.rules().find((entry) => entry.uuid === ruleId)!
+      if (attempt === 1) {
+        return {
+          status: 413,
+          body: {
+            code: 3036,
+            message: "Preview window exceeds capacity",
+            data: { reason: "window_source_limit" },
+          },
+        }
+      }
+      if (attempt === 2) {
+        return {
+          status: 429,
+          headers: { "Retry-After": "12" },
+          body: {
+            code: 3037,
+            message: "Too many concurrent preview requests",
+          },
+        }
+      }
+      if (attempt === 3) {
+        return {
+          status: 504,
+          body: {
+            code: 3035,
+            message: "Upstream timeout",
+          },
+        }
+      }
+      return {
+        body: {
+          code: 0,
+          message: "success",
+          data: makeNovDecPreview(rule, { previewToken: "tok-recovered" }),
+        },
+      }
+    },
+  })
+
+  await page
+    .getByRole("button", { name: "Delete rule for atlas-v1" })
+    .first()
+    .click()
+  const dialog = page.getByRole("dialog")
+  const confirm = dialog.getByTestId("pricing-delete-confirm")
+
+  // 1) 413 capacity exceeded -> Delete disabled, narrow range to 7d
+  await expect(
+    dialog.locator("[data-delete-preview-capacity-error]")
+  ).toBeVisible()
+  await expect(confirm).toBeDisabled()
+  await dialog.getByRole("button", { name: "Switch to 7d" }).click()
+
+  // 2) 429 busy -> shows Retry-After hint, Delete disabled, retry
+  const busyError = dialog.locator("[data-delete-preview-error]")
+  await expect(busyError).toContainText("Retry in 12s.")
+  await expect(confirm).toBeDisabled()
+  await busyError.getByRole("button", { name: "Retry" }).click()
+
+  // 3) 504 timeout -> Delete disabled, retry recovers
+  await expect(busyError).toContainText("timed out")
+  await expect(confirm).toBeDisabled()
+  await busyError.getByRole("button", { name: "Retry" }).click()
+
+  await expect(dialog.locator("[data-delete-preview-impact]")).toBeVisible()
+  await expect(confirm).toBeEnabled()
+  expect(fixture.deleteRequests).toHaveLength(0)
+})
+
+test("delete preview handles 409 PRICING_PREVIEW_STALE by disabling Delete, refetching on unchanged Apply range or Refresh, and never sending DELETE without token", async ({
+  page,
+}) => {
+  let tokenCounter = 0
+  let releaseReapply: (() => void) | null = null
+  const fixture = await deletePreviewFixturePage(page, {
+    onPreview: ({ ruleId, attempt }) => {
+      tokenCounter++
+      const rule = fixture.rules().find((entry) => entry.uuid === ruleId)!
+      return {
+        body: {
+          code: 0,
+          message: "success",
+          data: makeNovDecPreview(rule, {
+            pricingConfigVersion: `cfg-v${tokenCounter}`,
+            // Simulate re-apply returning the already-rejected token on attempt 2,
+            // then returning a fresh token on attempt 3 via Refresh preview.
+            previewToken: attempt <= 2 ? "tok-v1" : `tok-v${tokenCounter}`,
+          }),
+        },
+      }
+    },
+    onDelete: ({ attempt }) => {
+      if (attempt === 1) {
+        return {
+          status: 409,
+          body: {
+            code: 1001,
+            message: "Pricing configuration changed since preview",
+            data: { error_key: "PRICING_PREVIEW_STALE" },
+          },
+        }
+      }
+      return { body: { code: 0, message: "success", data: {} } }
+    },
+  })
+
+  await page
+    .getByRole("button", { name: "Delete rule for atlas-v1" })
+    .first()
+    .click()
+  const dialog = page.getByRole("dialog")
+  const confirm = dialog.getByTestId("pricing-delete-confirm")
+  await expect(confirm).toBeEnabled()
+
+  const summaryFetchesBefore = fixture.summaryFetches()
+  await confirm.click()
+
+  const staleBanner = dialog.locator("[data-delete-preview-stale]")
+  await expect(staleBanner).toBeVisible()
+  await expect(confirm).toBeDisabled()
+  await expect
+    .poll(() => fixture.summaryFetches())
+    .toBeGreaterThan(summaryFetchesBefore)
+
+  // Clicking Apply range without changing from/to must still force a refetch
+  // and keep Delete disabled while in-flight and if the rejected token returns.
+  const previewCountBeforeReapply = fixture.previewRequests.length
+  await page.route(
+    (url) => url.pathname.endsWith("/delete-preview"),
+    async (route) => {
+      await new Promise<void>((resolve) => {
+        releaseReapply = resolve
+      })
+      await route.fallback()
+    },
+    { times: 1 }
+  )
+  await dialog.getByRole("button", { name: "Apply range" }).click()
+  await expect(confirm).toBeDisabled()
+  await expect.poll(() => releaseReapply !== null).toBe(true)
+  releaseReapply!()
+  await expect
+    .poll(() => fixture.previewRequests.length)
+    .toBeGreaterThan(previewCountBeforeReapply)
+  await expect(staleBanner).toBeVisible()
+  await expect(confirm).toBeDisabled()
+
+  await staleBanner.getByRole("button", { name: "Refresh preview" }).click()
+  await expect(staleBanner).toHaveCount(0)
+  await expect(confirm).toBeEnabled()
+
+  await confirm.click()
+  await expect(dialog).toHaveCount(0)
+
+  expect(fixture.deleteRequests).toEqual([
+    { ruleId: "rule-dec", token: "tok-v1" },
+    { ruleId: "rule-dec", token: "tok-v3" },
+  ])
+  for (const req of fixture.deleteRequests) {
+    expect(req.token).toBeTruthy()
+  }
+})
+
+test("delete preview clamps oversized active window, fits 390px without overflow, and cancel leaves rules untouched", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  const fixture = await deletePreviewFixturePage(page, {
+    search: {
+      from: "2026-09-01T00:00:00.000Z",
+      to: "2026-12-01T00:00:00.000Z",
+    },
+    onPreview: ({ ruleId }) => {
+      const rule = fixture.rules().find((entry) => entry.uuid === ruleId)!
+      return {
+        body: {
+          code: 0,
+          message: "success",
+          data: makeNovDecPreview(rule),
+        },
+      }
+    },
+  })
+
+  const deleteTrigger = page
+    .getByRole("button", { name: "Delete rule for atlas-v1" })
+    .first()
+  await deleteTrigger.click()
+  const dialog = page.getByRole("dialog")
+  await expect(dialog).toBeVisible()
+  await expect(
+    dialog.locator("[data-delete-preview-partial-warning]")
+  ).toHaveCount(0)
+  await expect(dialog.locator("[data-delete-preview-clamped]")).toBeVisible()
+  await expect(dialog.locator("[data-delete-preview-impact]")).toBeVisible()
+
+  expect(
+    await dialog.evaluate((node) => node.scrollWidth <= node.clientWidth + 1)
+  ).toBe(true)
+  expect(
+    await page.evaluate(
+      () => document.documentElement.scrollWidth <= window.innerWidth + 1
+    )
+  ).toBe(true)
+
+  await dialog.getByRole("button", { name: "Cancel", exact: true }).click()
+  await expect(dialog).toHaveCount(0)
+  await expect(deleteTrigger).toBeFocused()
+  expect(fixture.deleteRequests).toHaveLength(0)
+  expect(fixture.rules()).toHaveLength(2)
+})
+
+test("delete preview handles 404 already-deleted rules by refreshing rules and allowing clean close", async ({
+  page,
+}) => {
+  const fixture = await deletePreviewFixturePage(page, {
+    onPreview: ({ ruleId }) => {
+      const rule = fixture.rules().find((entry) => entry.uuid === ruleId)!
+      return {
+        body: {
+          code: 0,
+          message: "success",
+          data: makeNovDecPreview(rule, { previewToken: "tok-404" }),
+        },
+      }
+    },
+    onDelete: () => ({
+      status: 404,
+      body: {
+        code: 1001,
+        message: "Pricing rule not found",
+        data: { error_key: "PRICING_RULE_NOT_FOUND" },
+      },
+    }),
+  })
+
+  await page
+    .getByRole("button", { name: "Delete rule for atlas-v1" })
+    .first()
+    .click()
+  const dialog = page.getByRole("dialog")
+  const confirm = dialog.getByTestId("pricing-delete-confirm")
+  await expect(confirm).toBeEnabled()
+
+  const summaryFetchesBefore = fixture.summaryFetches()
+  await confirm.click()
+
+  await expect(dialog.locator("[data-delete-preview-not-found]")).toBeVisible()
+  await expect(confirm).toBeDisabled()
+  await expect
+    .poll(() => fixture.summaryFetches())
+    .toBeGreaterThan(summaryFetchesBefore)
+
+  await dialog.getByTestId("pricing-delete-cancel").click()
+  await expect(dialog).toHaveCount(0)
+  expect(fixture.deleteRequests).toEqual([
+    { ruleId: "rule-dec", token: "tok-404" },
+  ])
+})
+
+test("delete preview localizes reported fallback target without catalog suffix, hides Inspect on historical deleted Agents, and recovers from AGENT_NOT_FOUND 404", async ({
+  page,
+}) => {
+  const fixture = await deletePreviewFixturePage(page, {
+    onPreview: ({ ruleId, url }) => {
+      const rule = fixture.rules().find((entry) => entry.uuid === ruleId)!
+      if (url.searchParams.get("agent_uuid") === "agent-alpha") {
+        return {
+          status: 404,
+          body: {
+            code: 1001,
+            message: "Agent not found in this Space",
+            data: { error_key: "AGENT_NOT_FOUND" },
+          },
+        }
+      }
+      const base = makeNovDecPreview(rule)
+      return {
+        body: {
+          code: 0,
+          message: "success",
+          data: {
+            ...base,
+            impact: {
+              ...base.impact!,
+              fallbackTargets: [
+                {
+                  pricingSource: "reported",
+                  version: null,
+                  effectiveFrom: null,
+                  calls: 2,
+                },
+                {
+                  pricingSource: "catalog",
+                  version: "catalog-v1",
+                  effectiveFrom: null,
+                  calls: 1,
+                },
+              ],
+            },
+            agents: [
+              ...base.agents,
+              {
+                agentUuid: "agent-deleted",
+                name: "Retired Worker",
+                agentProduct: "Custom",
+                billableCalls: 2,
+                affectedCalls: 1,
+                fallbackCalls: 1,
+                newlyUnpricedCalls: 0,
+                newlyPricedCalls: 0,
+                otherChangedCalls: 0,
+                firstAffectedAt: "2026-12-01T02:15:00Z",
+                lastAffectedAt: "2026-12-01T02:15:00Z",
+                pairedCalls: 1,
+                pairedDelta: "0",
+                additive: true,
+                ownershipReason: null,
+              },
+            ],
+          },
+        },
+      }
+    },
+  })
+
+  await page
+    .getByRole("button", { name: "Delete rule for atlas-v1" })
+    .first()
+    .click()
+  const dialog = page.getByRole("dialog")
+
+  const fallbacks = dialog.locator("[data-delete-preview-fallbacks]")
+  const fallbackItems = fallbacks.locator("li")
+  await expect(fallbackItems.nth(0)).toContainText("Reported amount")
+  await expect(fallbackItems.nth(0)).not.toContainText("current catalog")
+  await expect(fallbackItems.nth(1)).toContainText("Public catalog")
+  await expect(fallbackItems.nth(1)).toContainText("current catalog")
+
+  // Historical deleted Agent not in availableAgents must not expose an Inspect button
+  const deletedAgentRow = dialog.locator(
+    '[data-delete-preview-agent-row="agent-deleted"]:visible'
+  )
+  await expect(deletedAgentRow).toContainText("Retired Worker")
+  await expect(deletedAgentRow.getByRole("button")).toHaveCount(0)
+
+  // Selecting an Agent that concurrently vanished returns AGENT_NOT_FOUND 404:
+  // must show recoverable error instead of locking into "Rule already deleted".
+  await dialog
+    .locator('[data-delete-preview-agent-row="agent-alpha"]:visible')
+    .getByRole("button", { name: "Inspect" })
+    .click()
+  await expect(dialog.locator("[data-delete-preview-not-found]")).toHaveCount(0)
+  const agentError = dialog.locator("[data-delete-preview-error]")
+  await expect(agentError).toContainText(
+    "The selected Agent is no longer available in this Space."
+  )
+  await expect(dialog.getByTestId("pricing-delete-confirm")).toBeDisabled()
+
+  await agentError.getByRole("button", { name: "View all Agents" }).click()
+  await expect(dialog.locator("[data-delete-preview-impact]")).toBeVisible()
+  await expect(dialog.getByTestId("pricing-delete-confirm")).toBeEnabled()
 })
