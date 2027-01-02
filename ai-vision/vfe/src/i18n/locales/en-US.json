@@ -1540,6 +1540,7 @@
         "disabled": "Disabled"
       },
       "taskStatus": {
+        "canceling": "Canceling",
         "pending": "Queued",
         "dispatched": "Dispatched",
         "running": "Running",
@@ -2069,6 +2070,7 @@
       "permissionLost": "This check is no longer accessible. Permission or ownership changed; previous results were cleared.",
       "budget": {
         "title": "Model request observations",
+        "attempts": "Requests",
         "reserved_slots": "Reserved capacity",
         "response_confirmed_attempts": "Responses confirmed",
         "unknown_attempts": "Responses unconfirmed",

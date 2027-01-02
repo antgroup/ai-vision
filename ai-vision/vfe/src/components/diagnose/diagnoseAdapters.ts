@@ -347,6 +347,7 @@ export function toDiagnoserDetailSpec(
 
 export function toTaskRecord(dto: TaskDTO): TaskRecord {
   return {
+    cancelRequestedAt: dto.cancel_requested_at,
     sourceDataDeleted: dto.source_data_deleted,
     uuid: dto.uuid,
     jobUuid: dto.job_uuid,

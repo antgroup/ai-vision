@@ -50,3 +50,53 @@ canonical_doc: docs/scheduling.md
 ### 实施说明
 
 本记录已按当前代码、测试和 `docs/scheduling.md` 核对为已实施行为。
+
+## scheduler-task-recovery@20270101-0702
+
+**Finish accepted cancellations during worker recovery**
+
+```yaml
+record_id: scheduler/task-recovery@20270101-0702
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2027-01-01T07:02+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - scheduler/task-recovery@20260823-0234
+related_records:
+  - task/lifecycle@20270101-0702
+  - task/attempt-ownership@20270101-0702
+affected_objects:
+  - task
+  - task-runner
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+Reassigning an abandoned task with a durable cancellation request could spend more of the user's budget.
+
+### Decision
+
+Check dispatched timeouts, dead-worker running tasks and local orphans at startup. For a running task match the observed Worker and attempt. If cancellation was accepted, finish CANCELED with no published statistics, regardless of remaining attempts. Otherwise preserve the logical schedule, clear old statistics and ownership and return to PENDING below the limit. At the limit, finish FAILED.
+
+### Unchanged
+
+Keep the default two starts and the ban on automatic retries of terminal failures.
+
+### Impact and risks
+
+Late responses can update usage only. A surviving old process must pass the next sample or dispatch check.
+
+### Alternatives
+
+Dropping the request when requeuing permits a new execution against the user's intent.
+
+### Validation
+
+Exercise both recovery paths, exhausted attempts and concurrent terminal writes.
+
+### Implementation notes
+
+Filter normal recovery on absent intent and use a separate guarded transition for cancellation.

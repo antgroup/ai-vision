@@ -16,6 +16,7 @@ class TaskOut(BaseModel):
     scheduled_at: LocalDateTime
     started_at: LocalDateTime | None
     finished_at: LocalDateTime | None
+    cancel_requested_at: LocalDateTime | None = None
     attempt: int
     msg: str
     stats: TaskStats | None = None

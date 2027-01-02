@@ -12,8 +12,13 @@ from sqlalchemy import select
 
 from agentlens.domain.execution_policy import validate_execution_policy
 from agentlens.domain.execution_revision import SUPPORTED_EXECUTOR_REVISIONS
-from agentlens.domain.judge_usage import judge_request_summary, validate_ledger
-from agentlens.infra.llm_judge.attempts import AttemptAuditError, AttemptObservation, AttemptRefused
+from agentlens.domain.judge_usage import WindowUsage, judge_request_summary, validate_ledger
+from agentlens.infra.llm_judge.attempts import (
+    AttemptAuditError,
+    AttemptObservation,
+    AttemptRefused,
+    AttemptStopped,
+)
 from agentlens.infra.ob.models import TaskModel
 
 
@@ -47,6 +52,8 @@ class TaskJudgeRequestLedger:
         try:
             with self._sf() as session:
                 row = self._row(session, task_uuid)
+                if row.cancel_requested_at is not None:
+                    raise AttemptStopped
                 if (row.status, row.worker, row.attempt) != ("running", worker_uuid, task_attempt):
                     raise AttemptAuditError("Task request ownership fence rejected")
                 snapshot = row.execution_snapshot or {}
@@ -79,7 +86,7 @@ class TaskJudgeRequestLedger:
                 row.judge_request_ledger = ledger
                 session.commit()
                 return ticket
-        except (AttemptRefused, AttemptAuditError):
+        except (AttemptRefused, AttemptAuditError, AttemptStopped):
             raise
         except Exception:
             raise AttemptAuditError("Task request reservation persistence failed") from None
@@ -88,6 +95,8 @@ class TaskJudgeRequestLedger:
         try:
             with self._sf() as session:
                 row = self._row(session, task_uuid)
+                if updates["outcome"] == "dispatch_unknown" and row.cancel_requested_at is not None:
+                    raise AttemptStopped
                 ledger = deepcopy(validate_ledger(row.judge_request_ledger))
                 entry = next((e for e in ledger["entries"] if e["request_uuid"] == ticket), None)
                 if entry is None:
@@ -103,7 +112,7 @@ class TaskJudgeRequestLedger:
                 validate_ledger(ledger)
                 row.judge_request_ledger = ledger
                 session.commit()
-        except AttemptAuditError:
+        except (AttemptAuditError, AttemptStopped):
             raise
         except Exception:
             raise AttemptAuditError("Task request observation persistence failed") from None
@@ -155,3 +164,47 @@ class TaskJudgeRequestLedger:
                 ledger.finish(task_uuid, ticket, observation)
 
         return BoundHooks()
+
+    def observe_window(self, task_uuid: str, worker_uuid: str, task_attempt: int):
+        """Check cancellation before each POST, including retries and classification.
+
+        A window has no 30-request limit. Retain only counters and outstanding
+        tickets, so an interrupted request is unknown and late usage can settle.
+        """
+        ledger = self
+
+        class WindowHooks:
+            observation_only = True
+
+            def claim(self):
+                return uuid4().hex
+
+            def dispatch(self, ticket):
+                with ledger._sf() as session:
+                    row = ledger._row(session, task_uuid)
+                    if (row.status, row.worker, row.attempt) != (
+                        "running",
+                        worker_uuid,
+                        task_attempt,
+                    ) or row.cancel_requested_at is not None:
+                        raise AttemptStopped
+                    if (row.execution_snapshot or {}).get("execution_policy") is not None:
+                        raise AttemptAuditError("bounded task requires a request claim")
+                    usage = (
+                        WindowUsage.model_validate(row.judge_request_ledger)
+                        if row.judge_request_ledger is not None
+                        else WindowUsage(schema_version=2)
+                    )
+                    usage.pending.append(ticket)
+                    row.judge_request_ledger = usage.model_dump()
+                    session.commit()
+
+            def finish(self, ticket, observation):
+                with ledger._sf() as session:
+                    row = ledger._row(session, task_uuid)
+                    usage = WindowUsage.model_validate(row.judge_request_ledger)
+                    usage.finish(ticket, observation.outcome, observation.to_dict()["usage"])
+                    row.judge_request_ledger = usage.model_dump()
+                    session.commit()
+
+        return WindowHooks()

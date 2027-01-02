@@ -884,6 +884,7 @@ function JobTableRow({
             </span>
             <TaskStatusText
               status={latestTask.status}
+              cancelRequestedAt={latestTask.cancelRequestedAt}
               message={latestTask.msg}
             />
           </div>

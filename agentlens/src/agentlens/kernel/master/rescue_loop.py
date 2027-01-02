@@ -114,10 +114,13 @@ class RescueLoop:
                     TaskModel.uuid == m.uuid,
                     TaskModel.worker == dead_worker_uuid,
                     TaskModel.status == TaskStatus.RUNNING.value,
+                    TaskModel.attempt == attempt,
+                    TaskModel.cancel_requested_at.is_(None),
                 )
                 .values(**values)
             )
             if result.rowcount == 0:
+                self.tasks.finish_cancellation(m.uuid, dead_worker_uuid, attempt)
                 continue
             if limit_reached:
                 self._log.info(

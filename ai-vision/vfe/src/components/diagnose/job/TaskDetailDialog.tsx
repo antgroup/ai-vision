@@ -3,7 +3,7 @@
  *
  * 通过 spaceId + taskUuid 拉取详情 (useQuery)
  * 含：所属 Job / 状态 / 触发时间 / 开始 / 结束 / 耗时 / Worker / Attempt
- * 底部：取消按钮（pending/dispatched 状态可点）+ 关闭
+ * 底部：按任务状态和权限提供取消、删除或关闭操作
  */
 
 import { Link } from "react-router-dom"
@@ -36,7 +36,7 @@ import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useAgent } from "@/contexts/AgentContext"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { qualityResultsUrl } from "../qualityResultsUrl"
-import type { JobDTO } from "../types"
+import type { JobDTO, TaskDTO } from "../types"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
 
@@ -69,25 +69,54 @@ export function TaskDetailDialog({
   const open = !!taskUuid
   const [deleteConfirmOpen, setDeleteConfirmOpen] = useState(false)
 
+  const taskKey = [
+    "diagnose-task",
+    spaceId,
+    taskUuid,
+    user?.user_uuid,
+    taskReadId,
+  ] as const
   const taskQuery = useQuery({
-    queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid, taskReadId],
+    queryKey: taskKey,
     queryFn: ({ signal }) => getTask(spaceId, taskUuid!, signal),
     enabled: !!taskUuid && !!user?.user_uuid,
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchInterval: ({ state }) =>
+      state.data?.status === "running" && state.data.cancel_requested_at
+        ? 2_000
+        : false,
   })
 
   const cancelMutation = useMutation({
-    mutationFn: () => cancelTask(spaceId, taskUuid!),
-    onSuccess: () => {
-      toast.success(t("diagnose.job.task.cancelSuccess"))
-      queryClient.invalidateQueries({
-        queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid],
-      })
+    mutationFn: (target: TaskDTO) => cancelTask(spaceId, target.uuid),
+    onMutate: () => taskKey,
+    onSuccess: async (result, target, key) => {
+      if (
+        !key ||
+        result.uuid !== target.uuid ||
+        result.job_uuid !== target.job_uuid
+      )
+        return
+      await queryClient.cancelQueries({ queryKey: key })
+      queryClient.setQueryData<TaskDTO>(key, (current) =>
+        current?.uuid === target.uuid && !current.finished_at ? result : current
+      )
+      if (result.status === "canceled")
+        toast.success(t("diagnose.job.task.cancelSuccess"))
       queryClient.invalidateQueries({ queryKey: ["settings"] })
     },
-    onError: (e: Error) => toast.error(e.message),
+    onError: (e: Error, _target, key) => {
+      toast.error(e.message)
+      if (key) queryClient.invalidateQueries({ queryKey: key })
+    },
+    onSettled: (_data, _error, target, key) => {
+      if (key)
+        queryClient.invalidateQueries({
+          queryKey: ["diagnose-tasks", key[1], target.job_uuid],
+        })
+    },
   })
 
   const deleteMutation = useMutation({
@@ -117,8 +146,13 @@ export function TaskDetailDialog({
       : null
   const canCancel =
     canManage &&
-    !task?.quick_run &&
-    (task?.status === "pending" || task?.status === "dispatched")
+    scope &&
+    task &&
+    !task.quick_run &&
+    !task.cancel_requested_at &&
+    (task.status === "pending" ||
+      task.status === "dispatched" ||
+      task.status === "running")
   const canDelete =
     canManage &&
     task &&
@@ -173,9 +207,11 @@ export function TaskDetailDialog({
               <dt className="text-muted-foreground">
                 {t("diagnose.job.task.status")}
               </dt>
-              <dd>
+              <dd aria-live="polite">
                 <Badge variant="outline" className="text-xs">
-                  {t(`diagnose.job.taskStatus.${task.status}`)}
+                  {task.status === "running" && task.cancel_requested_at
+                    ? t("diagnose.job.taskStatus.canceling")
+                    : t(`diagnose.job.taskStatus.${task.status}`)}
                 </Badge>
                 {!taskQuery.isFetching && task.source_data_deleted ? (
                   <span role="status" className="ml-2 text-muted-foreground">
@@ -252,11 +288,15 @@ export function TaskDetailDialog({
               {!taskQuery.isFetching &&
               !task.source_data_deleted &&
               (task.stats ||
+                (task.status === "canceled" &&
+                  task.judge_request_summary_state === "available") ||
                 task.status === "succeeded" ||
                 task.status === "failed") ? (
                 <>
                   <dd className="col-span-full mt-2 min-w-0 text-xs">
-                    <TaskStatsContent stats={task.stats} metadata={task} />
+                    {task.status !== "canceled" ? (
+                      <TaskStatsContent stats={task.stats} metadata={task} />
+                    ) : null}
                     <JudgeRequestSummaryView
                       summary={task.judge_request_summary}
                       state={task.judge_request_summary_state}
@@ -281,7 +321,7 @@ export function TaskDetailDialog({
               variant="destructive"
               size="sm"
               disabled={cancelMutation.isPending}
-              onClick={() => cancelMutation.mutate()}
+              onClick={() => cancelMutation.mutate(task)}
             >
               {cancelMutation.isPending ? (
                 <Loader2 className="mr-1 size-3 animate-spin" />

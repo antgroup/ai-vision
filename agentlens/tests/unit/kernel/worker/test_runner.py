@@ -1752,6 +1752,9 @@ def test_grouped_pre_evaluate_routes_each_executor_and_hydrates_trace_union_once
     ]
 
     class _Tasks:
+        def can_continue(self, uuid, worker, attempt):
+            return self.task.status == TaskStatus.RUNNING
+
         def __init__(self, task):
             self.task = task
 
@@ -2033,6 +2036,9 @@ def test_grouped_pre_evaluate_query_failure_propagates_without_full_evaluation(m
     )
 
     class _Tasks:
+        def can_continue(self, uuid, worker, attempt):
+            return self.task.status == TaskStatus.RUNNING
+
         def __init__(self, task):
             self.task = task
 

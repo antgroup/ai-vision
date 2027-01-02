@@ -1023,7 +1023,9 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 > **触发后动线（前端轮询，无新端点）**：拿到 `task_uuid` 后,每 3s 轮询 `GET /api/v1/task/{uuid}` 看 `status`：
 > - `status=succeeded` → 停止轮询并刷新 `/diagnosis-stats`；
-> - `status=failed` → 显示失败(`msg` 有错误信息)。
+> - `status=failed` → 显示失败(`msg` 有错误信息)；
+> - `status=running` 且 `cancel_requested_at` 有值 → 正在取消，继续轮询；
+> - `status=canceled` → 已取消，停止轮询，不作为成功批次。
 >
 > 不提供细粒度进度(无进度条)；GT 毫秒级完成,自定义 LLM 分钟级,轮询 `status` 即可。`stats` 字段契约见 §5。
 
@@ -1070,6 +1072,7 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
       "worker": null,
       "scheduled_at": "2026-06-07T10:00:00+08:00",
       "started_at": null,
+      "cancel_requested_at": null,
       "finished_at": null,
       "attempt": 0,
       "msg": "",
@@ -1136,11 +1139,21 @@ PATCH 会先将请求字段与已有 Job 合并，再校验完整的 `trigger_ty
 
 ### POST /api/v1/task/{uuid}/cancel
 
-取消 Task。只允许取消 `pending` 和 `dispatched`；RUNNING Task 非抢占执行，不接受取消。
+取消 Task。平台沿用空间内的 `diagnosis.job.manage` 权限和任务所属作业校验。
+个人空间、快速诊断和只读用户沿用原有写入限制。
 
 **请求体**：无
 
-**响应 200**：TaskOut（状态变为 canceled）
+**响应 202**　运行中的 Task 已接受取消请求。TaskOut 仍为 `running`，`cancel_requested_at`
+记录首次请求时间，`finished_at` 仍为空。重复请求返回相同进度。列表和详情均可轮询。
+
+**响应 200**　尚未运行的 Task 直接变为 `canceled`。再次取消已停止的任务仍返回该终态。
+
+Worker 在输入和模型请求边界检查取消。已经取得派发许可的调用可完成或超时，
+后续重试也要重新获取许可。已取消任务不发布成功统计。模型请求观测随任务保留，
+无预算窗口任务的 `total_cap` 和 `per_case_cap` 为 null。某个 Token 字段未完整上报时
+对应总量为 null，`known_token_totals` 和 `usage_known_attempts` 分别给出已知小计和样本数。
+显式上报的 0 是已知值。
 
 **错误**：`404` 不存在；`409` 当前状态不可取消
 
@@ -1662,7 +1675,7 @@ READ。空的精确点响应不缓存，非空点可沿用 30 秒缓存；省略
 | GET | `/api/v1/tasks` | 200 | 是 | 列出指定 Job 的 Task（job_uuid 必填） |
 | GET | `/api/v1/task/{uuid}` | 200 | 是 | 获取 Task |
 | DELETE | `/api/v1/task/{uuid}` | 204 | 是 | 删除 Task |
-| POST | `/api/v1/task/{uuid}/cancel` | 200 | 是 | 取消 Task |
+| POST | `/api/v1/task/{uuid}/cancel` | 200 / 202 | 是 | 取消 Task |
 | GET | `/api/v1/diagnosis-records` | 200 | 是 | 查询诊断记录 |
 | GET | `/api/v1/diagnosis-record/{uuid}` | 200 | 是 | 获取诊断记录 |
 | POST | `/api/v1/diagnosis-record/{uuid}/feedback` | 200 | 是 | 提交反馈 |
