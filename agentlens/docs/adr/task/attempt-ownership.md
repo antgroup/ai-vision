@@ -105,3 +105,52 @@ ABI 1.3.0 发布前需排空旧可执行 Task 或保留兼容 Worker。reservati
 ### 实施说明
 
 源实现和离线合同已实现；Task 4 报告记录精确检查、风险及待补真实 gate。
+
+## task-attempt-ownership@20270101-0712
+
+**Accept only increasing observations from a running owner**
+
+```yaml
+record_id: task/attempt-ownership@20270101-0712
+decision_status: proposed
+implementation_status: not_started
+proposed_at: 2027-01-01T07:12+08:00
+decided_at: null
+implemented_at: null
+supersedes:
+  - task/attempt-ownership@20261009-1945
+related_records:
+  - task-runner/execution-result@20270101-0712
+affected_objects:
+  - task-runner
+  - scheduler
+canonical_doc: docs/scheduling.md
+```
+
+### Background
+
+A stalled or replaced Worker can finish late. Reconnecting readers need one current observation without replaying the previous attempt.
+
+### Decision
+
+Store optional progress independently of stats on the task row. A short transaction checks task, running status, worker, attempt and increasing sequence in the update itself. It preserves the scheduling timestamp. Reset progress on ownership changes and terminal transitions. Only detail reads may expose a validated observation for the same running attempt. Readers ignore reordered snapshots and switch to terminal stats when the run ends.
+
+### Unchanged
+
+No per-sample ownership reads, new scheduling transitions or progress-based heartbeats. Keep the existing request budget, stale record handling and terminal publication fences.
+
+### Impact and risks
+
+Persistence is best effort. Progress remains absent for short attempts or older Workers. The observation is disposable and cannot resume execution. A missed update produces no replay burst.
+
+### Alternatives
+
+Separate progress history adds retention and ordering requirements without improving reconnection for one active task. An in-memory registry cannot serve a different API replica.
+
+### Validation
+
+Test repeated and reordered updates, replacement by the same Worker identifier, failed and successful terminal CAS, worker recovery and reconnect after a network interruption.
+
+### Implementation notes
+
+Add a nullable JSON column before rolling out readers or reporters. Revert binaries before dropping it. The review concerns this narrow progress write in addition to the existing ownership rules.

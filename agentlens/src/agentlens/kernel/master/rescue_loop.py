@@ -95,6 +95,7 @@ class RescueLoop:
             values = {
                 "status": (TaskStatus.FAILED.value if limit_reached else TaskStatus.PENDING.value),
                 "stats": None,
+                "attempt_progress": None,
                 "gmt_modified": now,
                 "msg": (m.msg or "")
                 + f"\n[{now.isoformat()}] "
@@ -113,6 +114,7 @@ class RescueLoop:
                 .where(
                     TaskModel.uuid == m.uuid,
                     TaskModel.worker == dead_worker_uuid,
+                    TaskModel.attempt == attempt,
                     TaskModel.status == TaskStatus.RUNNING.value,
                 )
                 .values(**values)

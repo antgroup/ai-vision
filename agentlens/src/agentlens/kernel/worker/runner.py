@@ -75,6 +75,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.progress import Progress
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -459,6 +460,8 @@ class Runner:
         self.model_connections = model_connection_table
         self.self_uuid = self_uuid
         self.trace_deletion = trace_deletion
+        self._session_factory = session_factory
+        self._progress = Progress()
         self._sandbox_service = (
             SandboxExecutionService(session_factory) if session_factory is not None else None
         )
@@ -519,6 +522,8 @@ class Runner:
             if task is None:
                 self._log.warning("runner.task_disappeared", task_uuid=task_uuid)
                 return
+            self._progress = Progress()
+            self._progress.start(self._session_factory, task_uuid, self.self_uuid, task.attempt)
             if getattr(task, "execution_snapshot", None) is not None:
                 if task.execution_snapshot.get("source_data_deleted"):
                     raise ValueError("diagnosis source deleted")
@@ -589,6 +594,7 @@ class Runner:
             self._log.warning("runner.fail", task_uuid=task_uuid, err=str(e))
 
         finally:
+            self._progress.close()
             self._active_acc = None
             self._execution_snapshot = None
             self._native_sources = {}
@@ -871,12 +877,14 @@ class Runner:
                     if row.get("name") in names
                 ]
                 try:
-                    decision = executor.pre_evaluate(
+                    decision = self._progress.measure(
+                        d,
+                        executor.pre_evaluate,
                         PreEvaluateInput(
                             target_id=str(target_id),
                             timestamp=_pre_evaluate_timestamp(executor_rows),
                             rows=executor_rows,
-                        )
+                        ),
                     )
                 except Exception as exc:  # noqa: BLE001
                     self._log.warning(
@@ -976,6 +984,7 @@ class Runner:
         }
         selector_fields = set(selector.required_fields()) if selector is not None else set()
         phase1_started = time.perf_counter()
+        self._progress.stage("traces")
         explicit_rows = None
         stamps = {}
         if explicit is not None:
@@ -1037,6 +1046,7 @@ class Runner:
         selector_metadata = {}
         scanned_trace_ids = len(keys)
         if selector is not None:
+            self._progress.stage("select")
             selector_visible = tuple(
                 dict.fromkeys(
                     ("trace_id", "start_time_unix_nano", "name", *sorted(selector_fields))
@@ -1068,6 +1078,7 @@ class Runner:
             selector_metadata = selection.target_metadata
             acc.set_selector(selection.stats)
         acc.record_source("total", len(keys))
+        self._progress.selected(len(keys), len(prepared))
         self._log.info(
             "runner.phase1_done",
             task_uuid=task.uuid,
@@ -1100,6 +1111,7 @@ class Runner:
                 row for key in batch for row in phase1_rows_by_target.get(str(key), [])
             ]
             pre_evaluate_started = time.perf_counter()
+            self._progress.stage("precheck")
             plans = self._pre_evaluate_batch(task, prepared, batch, pre_evaluate_rows)
             pre_evaluate_elapsed_ms = round((time.perf_counter() - pre_evaluate_started) * 1000)
 
@@ -1108,6 +1120,7 @@ class Runner:
             ]
             stats_only_batch = not evaluate_target_ids
             hydrate_started = time.perf_counter()
+            self._progress.stage("traces")
             spans = []
             for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
                 hydrate_ids = evaluate_target_ids[hydrate_idx : hydrate_idx + batch_size]
@@ -1172,6 +1185,7 @@ class Runner:
             )
 
             evaluate_started = time.perf_counter()
+            self._progress.stage("evaluate")
             saved_records += self._evaluate_all(
                 task,
                 job,
@@ -1203,6 +1217,7 @@ class Runner:
                 stats_only_batch=stats_only_batch,
             )
 
+        self._progress.stage("finish")
         if not self.tasks.mark_succeeded(
             task.uuid,
             worker=self.self_uuid,
@@ -1301,7 +1316,12 @@ class Runner:
                     )
                     continue
                 pending.append(
-                    (item, _DIAGNOSIS_POOL.submit(execute_with_applicability, executor, trace))
+                    (
+                        item,
+                        _DIAGNOSIS_POOL.submit(
+                            self._progress.measure, d, execute_with_applicability, executor, trace
+                        ),
+                    )
                 )
 
             results_by_diagnoser: dict[str, DiagnosisResult] = dict(pre_evaluate_results)
@@ -1344,6 +1364,7 @@ class Runner:
                         diagnoser_name=d.name,
                         reason=code,
                     )
+                    self._progress.check_done(skipped=True)
                     continue
                 result = results_by_diagnoser.get(d.uuid)
                 if result is None:
@@ -1391,6 +1412,7 @@ class Runner:
                     evaluate=requested_evaluate,
                     trace_id=trace.trace_id,
                 )
+                self._progress.check_done()
                 if d.uuid in pre_evaluate_results:
                     continue
                 if save_badcase_only and verdict != Verdict.BAD:
@@ -1452,7 +1474,9 @@ class Runner:
                     space_uuid=_job_space_uuid(job),
                     source=trace.native_source,
                 )
+                self._progress.stage("write")
                 self.records.write_record(record, attempt=task.attempt)
+                self._progress.stage("evaluate")
                 saved_records += 1
                 self._log.debug(
                     "runner.record_written",
@@ -1461,4 +1485,5 @@ class Runner:
                     target_id=record.target_id,
                     verdict=record.verdict.value,
                 )
+            self._progress.sample_done()
         return saved_records

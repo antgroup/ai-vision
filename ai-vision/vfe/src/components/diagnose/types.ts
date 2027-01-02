@@ -127,7 +127,42 @@ export interface JobDTO {
   modifier: string | null
 }
 
+export type EvaluationStage =
+  | "prepare"
+  | "traces"
+  | "select"
+  | "precheck"
+  | "evaluate"
+  | "write"
+  | "finish"
+
+export interface AttemptProgress {
+  version: 1
+  attempt: number
+  sequence: number
+  updated_at_ms: number
+  age_ms: number
+  elapsed_ms: number
+  stage: EvaluationStage
+  stage_ms: Partial<Record<EvaluationStage, number>>
+  samples_done: number
+  samples_total: number | null
+  recent_samples_per_second: number
+  checks_done: number
+  checks_skipped: number
+  checks_total: number | null
+  evaluator_work_ms: number
+  evaluators: {
+    uuid: string
+    name: string
+    mode: "llm" | "rule"
+    work_ms: number
+    active_ms: number | null
+  }[]
+}
+
 export interface TaskDTO {
+  progress?: AttemptProgress | null
   source_data_deleted?: boolean
   quick_run?: QuickRunMetadata | null
   judge_request_summary?: JudgeRequestSummary | null

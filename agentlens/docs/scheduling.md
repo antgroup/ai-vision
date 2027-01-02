@@ -311,6 +311,17 @@ Worker 收到 `POST /internal/execute` 后：
 应用优雅退出时会等待已经返回 `202` 的 `/internal/execute` Runner 完成，再关闭进程级共享
 Antcollector Client。强制 SIGKILL、容器崩溃或 OOM 不经过该退出流程。
 
+### 运行进度
+
+只有持有当前 RUNNING Task 的 Worker 能覆盖 `attempt_progress`。独立线程每次等待两秒后
+用新会话做一次短事务，写入时同时核对 uuid、worker、attempt、状态和递增序号。
+没有逐样本数据库访问，没有历史队列。写入保留 `gmt_modified`，不能延长心跳或调度期限。
+请求被阻塞时仍能刷新正在进行的阶段。写入异常在下一周期重试，不补发历史观测。
+失去所有权即停止发布。重新派发、接管或进入终态时清空进度。TaskStats 的终态写入规则保持不变。
+
+先执行可空列迁移 015，再发布服务和 Worker。旧 Worker 运行的 Task 可以没有进度。
+回退时先恢复旧二进制，再移除该列。无需从观测恢复执行。
+
 ### 手动触发流程
 
 ```

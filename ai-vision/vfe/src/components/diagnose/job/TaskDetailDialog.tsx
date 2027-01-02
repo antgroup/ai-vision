@@ -36,13 +36,81 @@ import { DialogContent } from "@/components/dialogs/DialogContent"
 import { useAgent } from "@/contexts/AgentContext"
 import { ExecutionTraceLinks } from "../ExecutionTraceLinks"
 import { qualityResultsUrl } from "../qualityResultsUrl"
-import type { JobDTO } from "../types"
+import type { JobDTO, TaskDTO } from "../types"
+import { formatDuration as formatElapsed } from "@/lib/formatters"
 import { useUser } from "@/contexts/UserContext"
 import { useSpace } from "@/contexts/SpaceContext"
 
 import { cancelTask, deleteTask, getTask } from "../diagnoseApi"
 import { JudgeRequestSummaryView } from "../JudgeRequestSummaryView"
 import { TaskStatsContent } from "./TaskOutcomeContent"
+import { TaskProgressRows } from "./TaskProgressRows"
+
+function transient(error: Error | null) {
+  if (!error) return false
+  if (error instanceof TypeError || error.message === "Token refresh unavailable")
+    return true
+  const err = error as {
+    statusCode?: number
+    code?: number | string
+    data?: { http_status?: number } | null
+  }
+  const status = err.statusCode
+  if (status !== undefined) {
+    if (status >= 500 || status === 429 || status === 408) return true
+    // Django proxy returns HTTP 400 with code 5001 and no upstream http_status
+    // when AgentLens transport fails or times out.
+    if (
+      status === 400 &&
+      Number(err.code) === 5001 &&
+      err.data?.http_status === undefined
+    ) {
+      return true
+    }
+  }
+  return false
+}
+
+function retryAfterMs(error: Error | null): number | null {
+  const raw = (error as { retryAfter?: string | null } | null)?.retryAfter
+  if (!raw) return null
+  const seconds = Number(raw)
+  if (Number.isFinite(seconds) && seconds >= 0) {
+    return Math.min(Math.max(Math.round(seconds * 1000), 1000), 30_000)
+  }
+  const timestamp = Date.parse(raw)
+  if (Number.isFinite(timestamp)) {
+    return Math.min(Math.max(timestamp - Date.now(), 1000), 30_000)
+  }
+  return null
+}
+
+// A late response must not roll back an attempt or overwrite a newer observation.
+function latestTask(previous: TaskDTO | undefined, next: TaskDTO) {
+  if (
+    !previous ||
+    previous.uuid !== next.uuid ||
+    previous.job_uuid !== next.job_uuid ||
+    next.source_data_deleted
+  )
+    return next
+  if (next.attempt !== previous.attempt)
+    return next.attempt < previous.attempt ? previous : next
+  if (next.status !== "running") return next
+  // Returning to the queue keeps the attempt until the next Worker starts it.
+  if (previous.status !== "running") return previous
+  const old = previous.progress
+  const current = next.progress
+  if (
+    old &&
+    old.attempt === next.attempt &&
+    current &&
+    (current.attempt !== next.attempt || current.sequence < old.sequence)
+  ) {
+    return { ...next, progress: old }
+  }
+  return next
+}
 
 interface TaskDetailDialogProps {
   spaceId: string
@@ -71,11 +139,29 @@ export function TaskDetailDialog({
 
   const taskQuery = useQuery({
     queryKey: ["diagnose-task", spaceId, taskUuid, user?.user_uuid, taskReadId],
-    queryFn: ({ signal }) => getTask(spaceId, taskUuid!, signal),
+    queryFn: async ({ signal, queryKey }): Promise<TaskDTO> => {
+      const next = await getTask(spaceId, taskUuid!, signal)
+      return latestTask(queryClient.getQueryData<TaskDTO>(queryKey), next)
+    },
     enabled: !!taskUuid && !!user?.user_uuid,
     gcTime: 0,
     staleTime: 0,
     retry: false,
+    refetchOnReconnect: true,
+    refetchInterval: ({ state }) => {
+      if (state.error && !transient(state.error)) return false
+      const item = state.data
+      if (
+        item &&
+        !item.source_data_deleted &&
+        (item.status === "running" ||
+          item.status === "pending" ||
+          item.status === "dispatched")
+      ) {
+        return state.error ? (retryAfterMs(state.error) ?? 3000) : 3000
+      }
+      return false
+    },
   })
 
   const cancelMutation = useMutation({
@@ -101,7 +187,11 @@ export function TaskDetailDialog({
     onError: (e: Error) => toast.error(e.message),
   })
 
-  const task = taskQuery.isError ? undefined : taskQuery.data
+  const interrupted =
+    taskQuery.data?.status === "running" &&
+    !!taskQuery.data.progress &&
+    transient(taskQuery.error)
+  const task = taskQuery.isError && !interrupted ? undefined : taskQuery.data
   const scope =
     currentSpace?.id === spaceId &&
     job &&
@@ -126,8 +216,17 @@ export function TaskDetailDialog({
     task.status !== "running" &&
     task.status !== "pending" &&
     task.status !== "dispatched"
-  const taskDuration =
-    task?.started_at && task?.finished_at
+  const progress =
+    scope &&
+    task?.status === "running" &&
+    !task.source_data_deleted &&
+    task.progress?.version === 1 &&
+    task.progress.attempt === task.attempt
+      ? task.progress
+      : null
+  const taskDuration = progress
+    ? formatElapsed(progress.elapsed_ms)
+    : task?.started_at && task?.finished_at
       ? formatDuration(task.started_at, task.finished_at)
       : null
 
@@ -159,7 +258,7 @@ export function TaskDetailDialog({
               <Loader2 className="size-4 animate-spin" />
               {t("common.loading")}
             </div>
-          ) : taskQuery.error || !task ? (
+          ) : !task ? (
             <div className="rounded border border-dashed p-4 text-center text-xs text-muted-foreground">
               {t("diagnose.job.task.loadFailed")}
             </div>
@@ -184,6 +283,13 @@ export function TaskDetailDialog({
                 ) : null}
               </dd>
 
+              {progress && (
+                <TaskProgressRows
+                  key={`${task.uuid}:${progress.attempt}:${progress.sequence}`}
+                  progress={progress}
+                  disconnected={interrupted || taskQuery.isPaused}
+                />
+              )}
               <dt className="text-muted-foreground">
                 {t("diagnose.job.task.scheduledAt")}
               </dt>
@@ -201,12 +307,22 @@ export function TaskDetailDialog({
               </dd>
 
               <dt className="text-muted-foreground">
-                {t("diagnose.job.task.finishedAt")}
+                {progress
+                  ? t("diagnose.job.task.progress.updated")
+                  : t("diagnose.job.task.finishedAt")}
               </dt>
               <dd className="font-mono">
-                {task.finished_at
-                  ? formatAbsoluteTime(task.finished_at, i18n?.resolvedLanguage)
-                  : "—"}
+                {progress
+                  ? formatAbsoluteTime(
+                      progress.updated_at_ms,
+                      i18n?.resolvedLanguage
+                    )
+                  : task.finished_at
+                    ? formatAbsoluteTime(
+                        task.finished_at,
+                        i18n?.resolvedLanguage
+                      )
+                    : "—"}
               </dd>
 
               {taskDuration ? (
@@ -240,7 +356,11 @@ export function TaskDetailDialog({
                 </>
               ) : null}
 
-              {scope && !taskQuery.isFetching && !task.source_data_deleted ? (
+              {scope &&
+              !interrupted &&
+              !task.source_data_deleted &&
+              !taskQuery.isFetching &&
+              (!progress || !!task.quick_run?.trace_ids.length) ? (
                 <>
                   <dt className="text-muted-foreground">{t("nav.trace")}</dt>
                   <dd>
@@ -358,7 +478,10 @@ export function TaskDetailDialog({
   )
 }
 
-function formatAbsoluteTime(iso: string, locale: string | undefined): string {
+function formatAbsoluteTime(
+  iso: string | number,
+  locale: string | undefined
+): string {
   return new Date(iso).toLocaleString(locale, {
     year: "numeric",
     month: "2-digit",
