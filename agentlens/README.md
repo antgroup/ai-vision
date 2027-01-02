@@ -124,6 +124,17 @@ seekdb 使用 `AGENTLENS_TEST_DB_BACKEND=seekdb`。私密 JSON 文件只包含
 `aiv_diag_unit_` 前缀且初始无任何表。fixture 只创建并清理自己在该空库中创建的 AgentLens 表。
 不要把开发库或真实用户库配置用于测试。
 
+完整分页回归需要空的隔离库。用以下命令生成 60,000 个逻辑记录和 40,000 次追加审核，
+再加入两条同 UUID 的越界记录。测试通过 FastAPI 逐页核对 305 页的顺序、数量和审核状态，
+耗时取决于数据库性能。用例不会自动下载镜像或连接其他服务。
+
+```bash
+AGENTLENS_TEST_DB_BACKEND=seekdb \
+AGENTLENS_TEST_DB_CONFIG_FILE=/private/tmp/agentlens-test-connection.json \
+AGENTLENS_RUN_SCALE=1 \
+  .venv/bin/pytest -q -s tests/integration/test_diagnosis_record_scale.py
+```
+
 ### 6. 停止本地 MySQL
 
 ```bash
