@@ -75,6 +75,7 @@ from agentlens.infra.ob.tables.model_connection_table import ModelConnectionTabl
 from agentlens.infra.ob.tables.task_table import TaskTable
 from agentlens.infra.sandbox import encode_request
 from agentlens.infra.signoz.client import SignozQueryError
+from agentlens.kernel.worker.checkpoint import CHECKPOINT_SIZE, CheckpointPlan
 from agentlens.logging import get_logger
 from agentlens.service.datasource.projection.service import project_trace
 from agentlens.service.datasource.record_snapshot import build_record_snapshot
@@ -1090,10 +1091,29 @@ class Runner:
                 datetime.strptime(until, "%Y-%m-%d %H:%M:%S") + timedelta(minutes=window)
             ).strftime("%Y-%m-%d %H:%M:%S")
 
-        saved_records = 0
+        def hydrate(target_ids):
+            spans = []
+            for offset in range(0, len(target_ids), batch_size):
+                hydrate_ids = target_ids[offset : offset + batch_size]
+                spans.extend(
+                    [row for row in explicit_rows if str(row.get("trace_id")) in hydrate_ids]
+                    if explicit_rows is not None
+                    else self.traces.read_trace_spans_batch_range(
+                        trace_scope_spec, hydrate_ids, start, end
+                    )
+                )
+            return spans
+
+        checkpoint = CheckpointPlan.prepare(
+            task, prepared, selector, keys, phase1_pre_evaluate_rows, self._native_sources, hydrate
+        )
+        completed = saved_records = 0
+        if checkpoint is not None:
+            pre_evaluate_batch_size = CHECKPOINT_SIZE
+            completed, saved_records = checkpoint.restore(task, acc)
         total_batches = (len(keys) + pre_evaluate_batch_size - 1) // pre_evaluate_batch_size
 
-        for batch_idx in range(0, len(keys), pre_evaluate_batch_size):
+        for batch_idx in range(completed, len(keys), pre_evaluate_batch_size):
             batch = keys[batch_idx : batch_idx + pre_evaluate_batch_size]
             batch_num = batch_idx // pre_evaluate_batch_size + 1
             pre_evaluate_rows = [
@@ -1108,16 +1128,9 @@ class Runner:
             ]
             stats_only_batch = not evaluate_target_ids
             hydrate_started = time.perf_counter()
-            spans = []
-            for hydrate_idx in range(0, len(evaluate_target_ids), batch_size):
-                hydrate_ids = evaluate_target_ids[hydrate_idx : hydrate_idx + batch_size]
-                spans.extend(
-                    [row for row in explicit_rows if str(row.get("trace_id")) in hydrate_ids]
-                    if explicit_rows is not None
-                    else self.traces.read_trace_spans_batch_range(
-                        trace_scope_spec, hydrate_ids, start, end
-                    )
-                )
+            spans = hydrate(batch if checkpoint else evaluate_target_ids)
+            if checkpoint:
+                checkpoint.verify_batch(batch_idx, spans)
             hydrate_elapsed_ms = round((time.perf_counter() - hydrate_started) * 1000)
 
             grouped: dict[str, list[dict]] = defaultdict(list)
@@ -1172,7 +1185,8 @@ class Runner:
             )
 
             evaluate_started = time.perf_counter()
-            saved_records += self._evaluate_all(
+            expected_records = set() if checkpoint else None
+            batch_saved = self._evaluate_all(
                 task,
                 job,
                 diagnosers,
@@ -1180,7 +1194,16 @@ class Runner:
                 acc=acc,
                 prepared=prepared,
                 record_source_projection=True,
+                expected_records=expected_records,
             )
+            saved_records += batch_saved
+            if expected_records:
+                self.records.confirm_checkpoint_records(
+                    task_uuid=task.uuid,
+                    attempt=task.attempt,
+                    started_at=task.started_at,
+                    expected=expected_records,
+                )
             if stamps and acc.check_examples.get(""):
                 group = acc.check_examples[""]
                 sampled = {
@@ -1194,6 +1217,12 @@ class Runner:
                         for row in rows
                     ):
                         acc.observed_window_ids.add(tid)
+            if checkpoint and len(batch) == CHECKPOINT_SIZE:
+                self.tasks.save_evaluation_checkpoint(
+                    task,
+                    self.self_uuid,
+                    checkpoint.progress(task, acc, batch_idx + len(batch), saved_records),
+                )
             evaluate_elapsed_ms = round((time.perf_counter() - evaluate_started) * 1000)
             self._log.info(
                 "runner.batch_done",
@@ -1240,6 +1269,7 @@ class Runner:
         *,
         prepared=None,
         record_source_projection: bool = False,
+        expected_records: set[str] | None = None,
     ) -> int:
         saved_records = 0
         save_badcase_only = job_saves_badcase_only(getattr(job, "spec", None))
@@ -1453,6 +1483,8 @@ class Runner:
                     source=trace.native_source,
                 )
                 self.records.write_record(record, attempt=task.attempt)
+                if expected_records is not None:
+                    expected_records.add(record.uuid)
                 saved_records += 1
                 self._log.debug(
                     "runner.record_written",

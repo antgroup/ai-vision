@@ -62,5 +62,6 @@ Trace 级诊断记录、保存策略与查询。本文件维护对象范围；�
 | Metric Result ↔ Diagnosis Record | [metric-result/evaluation-status@20260823-1933](../metric-result/evaluation-status.md#metric-result-evaluation-status20260823-1933) | 以 Metric verdict 统一表达单指标结论 |
 | Metric Result ↔ Diagnosis Record | [metric-result/evidence@20260823-1933](../metric-result/evidence.md#metric-result-evidence20260823-1933) | 分离 Metric 判定证据与 Execution 执行观测 |
 | Metric Result ↔ Diagnosis Record | [metric-result/fact-model@20260823-1933](../metric-result/fact-model.md#metric-result-fact-model20260823-1933) | 以 Metric 保存最小单指标诊断事实 |
+| Task Runner ↔ Diagnosis Record | [task-runner/evaluation-checkpoints@20261231-1804](../task-runner/evaluation-checkpoints.md#task-runner-evaluation-checkpoints20261231-1804) | Recover the committed prefix of a fixed rule evaluation |
 | Task Runner ↔ Diagnosis Record | [task-runner/execution-pipeline@20260823-1933](../task-runner/execution-pipeline.md#task-runner-execution-pipeline20260823-1933) | Runner 统一收口 DiagnosisResult 与记录生命周期 |
 <!-- adr-related:end -->

@@ -5,6 +5,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from agentlens.domain.enums import TaskStatus
+from agentlens.domain.errors import Conflict
 from agentlens.domain.task import Task
 from agentlens.domain.task_stats import TaskStats
 from agentlens.infra.ob.models import TaskModel
@@ -29,6 +30,7 @@ def _to_domain(m: TaskModel) -> Task:
         stats=m.stats,
         execution_snapshot=m.execution_snapshot,
         judge_request_ledger=m.judge_request_ledger,
+        evaluation_checkpoint=m.evaluation_checkpoint,
     )
 
 
@@ -298,6 +300,42 @@ class TaskTable:
         )
         self.s.commit()
 
+    def save_evaluation_checkpoint(self, task: Task, worker: str, checkpoint: dict) -> None:
+        """持锁核对当前执行者和已提交前缀，禁止旧执行者覆盖新进度。"""
+        try:
+            require_current_trace_writers(self.s)
+            row = self.s.scalar(
+                select(TaskModel)
+                .where(TaskModel.uuid == task.uuid)
+                .with_for_update()
+                .execution_options(populate_existing=True)
+            )
+            if (
+                row is None
+                or (row.status, row.worker, row.attempt)
+                != (TaskStatus.RUNNING.value, worker, task.attempt)
+                or row.job_uuid != task.job_uuid
+                or row.scheduled_at != task.scheduled_at
+                or row.execution_snapshot != task.execution_snapshot
+                or row.evaluation_checkpoint != task.evaluation_checkpoint
+                or checkpoint["attempt"] != task.attempt
+                or checkpoint["completed"] <= (row.evaluation_checkpoint or {}).get("completed", 0)
+                or (
+                    row.evaluation_checkpoint is not None
+                    and checkpoint["identity"] != row.evaluation_checkpoint["identity"]
+                )
+            ):
+                raise ValueError("checkpoint ownership or identity changed")
+            row.evaluation_checkpoint = checkpoint
+            self.s.commit()
+        except Conflict:
+            self.s.rollback()
+            raise
+        except Exception:
+            self.s.rollback()
+            raise RuntimeError("evaluation checkpoint commit rejected") from None
+        task.evaluation_checkpoint = checkpoint
+
     def mark_succeeded(
         self,
         uuid: str,
@@ -312,6 +350,7 @@ class TaskTable:
         values = {
             "status": TaskStatus.SUCCEEDED.value,
             "finished_at": now,
+            "evaluation_checkpoint": None,
             "msg": _append_expr(f"succeeded {msg_append}".strip()),
             "gmt_modified": now,
         }
@@ -344,6 +383,7 @@ class TaskTable:
         values = {
             "status": TaskStatus.FAILED.value,
             "finished_at": now,
+            "evaluation_checkpoint": None,
             "msg": _append_expr(f"failed {msg_append}".strip()),
             "gmt_modified": now,
         }
@@ -416,6 +456,7 @@ class TaskTable:
             .values(
                 status=TaskStatus.FAILED.value,
                 finished_at=now,
+                evaluation_checkpoint=None,
                 stats=None,
                 msg=_append_expr("failed attempt limit reached: worker restarted"),
                 gmt_modified=now,
@@ -449,6 +490,7 @@ class TaskTable:
             .values(
                 status=TaskStatus.CANCELED.value,
                 finished_at=now,
+                evaluation_checkpoint=None,
                 msg=_append_expr("canceled"),
                 gmt_modified=now,
             )

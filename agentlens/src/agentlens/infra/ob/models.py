@@ -119,6 +119,9 @@ class TaskModel(Base):
     msg: Mapped[str] = mapped_column(Text, nullable=False, default="")
     stats: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     execution_snapshot: Mapped[dict | None] = mapped_column(JSON, nullable=True)
+    evaluation_checkpoint: Mapped[dict | None] = mapped_column(
+        JSON(none_as_null=True), nullable=True
+    )
     judge_request_ledger: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     gmt_create, gmt_modified, creator, modifier = _audit()
     __table_args__ = (

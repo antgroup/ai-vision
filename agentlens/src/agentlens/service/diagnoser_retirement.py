@@ -228,6 +228,7 @@ def _safe_row(kind: str, row: dict) -> dict:
             "model_name",
             "execution_snapshot",
             "judge_request_ledger",
+            "evaluation_checkpoint",
             "stats",
             "msg",
             "description",
