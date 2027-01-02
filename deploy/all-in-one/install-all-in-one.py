@@ -672,6 +672,20 @@ def upgrade_origin(name, volume=None):
     return original
 
 
+def seekdb_table_definition(ddl):
+    import re
+
+    # seekdb 重建 Django 表时可能改变外键的展示顺序。只排序完整的具名外键行，
+    # 保留重复项、约束动作和其他行的位置，不能把索引、列或默认值的变化抹掉。
+    lines = ddl.split("\n")
+    foreign_keys = []
+    for index, line in enumerate(lines):
+        if re.match(r"^  CONSTRAINT `(?:[^`]|``)+` FOREIGN KEY \(", line) and " REFERENCES " in line:
+            foreign_keys.append(line.rstrip().removesuffix(",").rstrip())
+            lines[index] = None
+    return lines, sorted(foreign_keys)
+
+
 def transfer_seekdb(action, source, target):
     # 此函数随独立安装器分发，在各自镜像内执行，两个引擎不会加载到同一进程。
     import base64
@@ -724,7 +738,8 @@ def transfer_seekdb(action, source, target):
                       r"\1'zstd'", ddl)
 
     def canonical(ddl):
-        return re.sub(r"(?m)^(\) ORGANIZATION \w+) AUTO_INCREMENT = \d+", r"\1", compatible(ddl))
+        ddl = re.sub(r"(?m)^(\) ORGANIZATION \w+) AUTO_INCREMENT = \d+", r"\1", compatible(ddl))
+        return seekdb_table_definition(ddl)
 
     with ExitStack() as stack:
         database = target / "seekdb"
@@ -852,7 +867,7 @@ def logical_transfer(name, original, image, source_image, target, timeout, netwo
                 "--mount", f"type=volume,source={source},target=/source,readonly,volume-nocopy",
                 "--mount", f"type=volume,source={destination},target=/destination,volume-nocopy",
                 runtime, "-I", "-", action]
-        script = getsource(transfer_seekdb) + """
+        script = getsource(seekdb_table_definition) + "\n" + getsource(transfer_seekdb) + """
 import sys, json
 report = transfer_seekdb(sys.argv[1], "/source", "/destination")
 print(json.dumps(report), flush=True)

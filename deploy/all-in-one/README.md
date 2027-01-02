@@ -172,7 +172,11 @@ import by setting `--timeout` in seconds.
    The importer sees only that exchange and an empty target. The old
    compression name is mapped to the new engine's `zstd` table option.
 3. Check engine identity, base table definitions and row counts before
-   application migrations. The format covers the product's base tables.
+   application migrations. Rebuilding a Django table can reverse the order
+   of named foreign keys in `SHOW CREATE TABLE`. The comparison accepts
+   reordered foreign keys but still checks every constraint name, column,
+   referenced table and action. Column and index order must match.
+   The format covers the product's base tables.
    Views are rejected. Custom routines, triggers and grants are outside
    this migration's scope.
 4. Apply the same isolated startup and recovery boundaries described above.
@@ -206,6 +210,34 @@ Use a fresh receipt path for each run.
 ```sh
 python3 deploy/all-in-one/upgrade_smoke.py --source-dir "$source_dir" \
   --target-dir "$candidate_dir" --architecture amd64 --seekdb-141 --receipt "$receipt"
+```
+
+### Docker application checks on Linux amd64
+
+To isolate the storage change, a local harness held the application at
+v0.8.0 and changed only pylibseekdb from 1.4.0.post2 to 1.4.1.post3 in
+a derivative of the verified image. It set the in-process installer target
+to v0.8.0 for this check. Docker 29.10.1 ran the installer functions and
+the application checks from `upgrade_smoke.py` with disposable credentials.
+This run covers the engine transition within one application version.
+
+```text
+Elapsed   Verified event
+152.90s   Original account, personal Space, Agent, pricing and diagnosis read
+303.01s   Truncated import rejected, original container healthy again
+309.52s   Both original Traces read and a new pricing rule saved
+529.77s   Target healthy, settings unchanged, source stopped with its volume
+          aivision 58 tables / 532 rows, signoz 21 / 447, agentlens 15 / 15
+533.32s   Third Trace written with the original SpaceKey
+618.79s   After SIGKILL (137), new container read all three from the target
+623.11s   Fourth Trace ingested and read using the original SpaceKey
+626.88s   Owned test resources removed
+
+Synthetic Trace ID                 Operation         Status
+9040ffe925faab47657e2c7c7ea11250    prepare_context   OK
+03bac115e69d2e5e0959c47eeaae9a07    prepare_context   ERROR
+981b4b60fe894d01546f9f242f595adb    prepare_context   OK
+5865f7ebda80fe2d980cd062de318eaf    prepare_context   OK
 ```
 
 ## Prepare an offline candidate from a qualified release build

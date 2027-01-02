@@ -10,6 +10,20 @@ from test_upgrade import NAME, SOURCE, COPY
 
 
 class MigrationTests(unittest.TestCase):
+    def test_reordered_django_foreign_keys_keep_the_same_schema(self):
+        prefix = "CREATE TABLE `log` (\n  `id` int,\n  `group_id` int,\n  `user_id` int,\n"
+        group = "  CONSTRAINT `fk_group` FOREIGN KEY (`group_id`) REFERENCES `db`.`groups`(`id`) ON DELETE RESTRICT "
+        user = "  CONSTRAINT `fk_user` FOREIGN KEY (`user_id`) REFERENCES `db`.`users`(`id`) ON DELETE RESTRICT "
+        suffix = "\n) ORGANIZATION INDEX AUTO_INCREMENT = 1 DEFAULT CHARSET = utf8mb4"
+        old = prefix + group + ",\n" + user + suffix
+        new = prefix + user + ",\n" + group + suffix
+        expected = aio.seekdb_table_definition(old)
+        self.assertEqual(expected, aio.seekdb_table_definition(new))
+        for changed in (new.replace("`users`", "`groups`"), new.replace("RESTRICT", "CASCADE"),
+                        new.replace(user, group), new.replace("`id` int", "`id` bigint"),
+                        new.replace("utf8mb4", "utf8")):
+            self.assertNotEqual(expected, aio.seekdb_table_definition(changed))
+
     def test_unknown_engine_or_unqualified_platform_stops_before_mounting_data(self):
         for version, platform in (("1.4.1.post2", "linux/amd64"), (aio.LOGICAL_ENGINE, "linux/arm64")):
             with self.subTest(version=version, platform=platform), \
